@@ -677,6 +677,12 @@ def make_app(folder=None):
 
     def daily():
         """Once a day while the app is open, unless it was turned off."""
+        time.sleep(20)
+        for f in (db.dir / "updates").glob("*"):              # the installer of the last update isn't needed any more
+            try:
+                f.unlink()
+            except OSError:
+                pass
         while True:
             s = db.settings()
             if s["auto_check"] and s["setup_done"] and now() - (s["updates"].get("at") or 0) > 20 * 3600 and not jobs.busy(kind="check"):
@@ -739,6 +745,8 @@ def make_app(folder=None):
 
     s = db.settings()
     if s["last_version"] != VERSION:                       # the first start of this version
+        if db.row("SELECT id FROM decks LIMIT 1"):
+            db.backup()                                    # also when the installer was run by hand
         if not s["news"] and db.row("SELECT id FROM decks LIMIT 1"):
             db.set(news=f"Reviewer Maker was updated to version {VERSION}. Your decks, scores and settings are as you left them.")
         if db.row("SELECT id FROM decks LIMIT 1") and not s["setup_done"]:
