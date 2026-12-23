@@ -56,4 +56,8 @@ jobs:
         run: |
           $v = python packaging/version.py
           if ("v$v" -ne "${{ github.ref_name }}") { Write-Error "The tag and the app's version differ."; exit 1 }
-          gh release create "v$v" "dist/ReviewerMakerSetup-$v.exe" --title "Reviewer Maker $v" --notes-file "packaging/notes/$v.md"
+          # The release is usually written on GitHub first, which starts this build. Until the installer is attached, installed copies ignore it.
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create "v$v" --title "Reviewer Maker $v" --notes-file "packaging/notes/$v.md" }
+          gh release upload "v$v" "dist/ReviewerMakerSetup-$v.exe" --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
