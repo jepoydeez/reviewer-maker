@@ -18,15 +18,14 @@ jobs:
           python-version: "3.13"
       - name: Install the parts
         run: |
-          python -m pip install --disable-pip-version-check -r requirements.txt pyinstaller pip-licenses
+          python -m pip install --disable-pip-version-check -r requirements.txt pyinstaller
           pip uninstall -y onnxruntime
           pip install --force-reinstall --no-deps "onnxruntime-directml>=1.24"
       - name: Check the model list
         run: python packaging/check_models.py
       - name: Build the app
         run: |
-          pip-licenses --format=plain-vertical --with-license-file --no-license-path --output-file THIRD_PARTY_LICENSES.txt
-          if (!(Test-Path THIRD_PARTY_LICENSES.txt)) { exit 1 }
+          python packaging/licences.py
           python packaging/version.py
           pyinstaller --noconfirm packaging/app.spec
       - name: Test the built app
