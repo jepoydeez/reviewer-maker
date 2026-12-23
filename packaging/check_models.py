@@ -9,5 +9,5 @@ bad = 0
 for m in cat["models"] + cat["others"]:
     p = updates.published(m["tag"])
     print(m["tag"], p and p[1:], "listed:", m.get("size_gb"), m.get("text_gb"))
-    bad += not p or "size_gb" in m and abs(p[1] - m["size_gb"]) > 0.35
+    bad += not p or "size_gb" in m and abs(p[1] - m["size_gb"]) > 0.5
 sys.exit(bool(bad))

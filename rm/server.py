@@ -48,7 +48,9 @@ def make_app(folder=None):
             return "", 204
         if request.path.startswith("/static/"):
             return
-        if not secrets.compare_digest(request.headers.get("X-Token") or request.args.get("k") or "", token):
+        # The cookie only opens the first page again, so refreshing the window works. Everything else needs the token.
+        again = request.cookies.get("again") if request.path == "/" else None
+        if not secrets.compare_digest((request.headers.get("X-Token") or request.args.get("k") or again or "").encode(), token.encode()):
             abort(403)
 
     @app.after_request
@@ -93,7 +95,9 @@ def make_app(folder=None):
     # ---------- pages of the app ----------
     @app.get("/")
     def index():
-        return (STATIC / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
+        r = app.make_response((STATIC / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token))
+        r.set_cookie("again", token, httponly=True, samesite="Strict")
+        return r
 
     @app.get("/static/<path:p>")
     def static_files(p):

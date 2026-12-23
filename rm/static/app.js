@@ -97,9 +97,9 @@ function drawSide() {
 const isNew = x => x && !S.settings.dismissed.includes(x);
 function notices() {
   const u = S.settings.updates, bad = Object.keys(S.settings.key_problem).filter(k => S.settings[k + "_consent"]);
-  const l = [...bad.map(k => ["keys", `${ROUTES[k]} key stopped working`]), ...(u.app && isNew("app " + u.app.version) ? [["updates", `Version ${u.app.version} is ready`]] : []),
+  const l = [...bad.map(k => ["keys", `${ROUTES[k]} key problem`, "bad"]), ...(u.app && isNew("app " + u.app.version) ? [["updates", `Version ${u.app.version} is ready`]] : []),
     ...(Object.entries(u.models || {}).some(([t, m]) => t === S.settings.ollama_model && isNew(m.digest)) || u.suggest && isNew("model " + u.suggest.tag) ? [["local", "Newer AI model"]] : [])];
-  return l.map(([to, t]) => `<button class="item news" data-new="${to}"><span title="${esc(t)}">${esc(t)}</span></button>`).join("");
+  return l.map(([to, t, c]) => `<button class="item news ${c || ""}" data-new="${to}"><span title="${esc(t)}">${esc(t)}</span></button>`).join("");
 }
 function leaving() { return !(view.editing && !confirm("Leave without saving your changes?")); }
 

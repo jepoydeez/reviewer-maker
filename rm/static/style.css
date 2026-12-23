@@ -86,4 +86,5 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid var(--rule)}
 .clock b{min-width:44px;text-align:right;font-variant-numeric:tabular-nums} .clock.low b{color:var(--red)} .clock.low .bar i{background:var(--red)}
 /* notices and settings */
 #side button.item.news{background:var(--tint);color:var(--ok);font-weight:600;margin-bottom:4px}
+#side button.item.news.bad{background:var(--red-tint);color:var(--red)}
 summary{cursor:pointer} #keys,#local,#updates{scroll-margin-top:14px}
