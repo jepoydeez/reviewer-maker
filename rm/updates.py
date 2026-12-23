@@ -3,6 +3,7 @@ downloaded until you press the button. A check sends no information about you: i
 import hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 import requests
+from . import launch
 from .ai import AIError
 
 REPO = "jepoydeez/reviewer-maker"
@@ -11,7 +12,7 @@ RAW = os.environ.get("REVIEWER_GITHUB_RAW", "https://raw.githubusercontent.com")
 REGISTRY = os.environ.get("REVIEWER_REGISTRY", "https://registry.ollama.ai")
 DOWNLOADS = os.environ.get("REVIEWER_GITHUB_FILES", f"https://github.com/{REPO}/releases/download/")
 PAGE = f"https://github.com/{REPO}/releases"
-FROZEN = bool(getattr(sys, "frozen", False))
+FROZEN = launch.FROZEN
 TAG = re.compile(r"[\w.\-]+(?:/[\w.\-]+)?:[\w.\-]+")
 MAX_APP = 700 * 2**20
 
@@ -85,7 +86,7 @@ def download(info, folder, progress, cancelled):
 
 def install(path):
     """Starts the installer. It waits for the app to close, replaces it and opens it again."""
-    subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/REOPEN=1"], close_fds=True,
+    launch.start([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/REOPEN=1"], close_fds=True,
                      creationflags=(subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP) if sys.platform == "win32" else 0)
 
 

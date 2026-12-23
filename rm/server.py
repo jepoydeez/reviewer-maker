@@ -3,7 +3,7 @@ import json, os, re, secrets, subprocess, sys, threading, time, webbrowser
 from pathlib import Path
 from flask import Flask, abort, jsonify, request, send_from_directory
 from . import __version__
-from . import ai, cards, cloud, doubts, gpu, hardware, maths, pace, report, trial, updates
+from . import ai, cards, cloud, doubts, gpu, hardware, launch, maths, pace, report, trial, updates
 from .db import DB, now
 from .jobs import Jobs, LIMITS
 from .reader import PDFIUM, SUPPORTED, draw_page, ocr
@@ -695,7 +695,7 @@ def make_app(folder=None):
                 return bad("Install Ollama from ollama.com.")
             # A visible window, so the user sees and accepts winget's own questions.
             # The same command brings an older Ollama up to date.
-            subprocess.Popen(["cmd", "/c", "winget install --id Ollama.Ollama -e & echo. & echo You can close this window when it says it is finished. & pause"], creationflags=subprocess.CREATE_NEW_CONSOLE)
+            launch.start(["cmd", "/c", "winget install --id Ollama.Ollama -e & echo. & echo You can close this window when it says it is finished. & pause"], creationflags=subprocess.CREATE_NEW_CONSOLE)
             return jsonify(ok=True)
         if not re.fullmatch(r"[\w.\-/]+(:[\w.\-]+)?", tag):
             return bad("That model name isn't valid.")

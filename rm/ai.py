@@ -2,7 +2,7 @@
 import atexit, base64, json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
 import requests
-from . import gpu
+from . import gpu, launch
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 OLLAMA = os.environ.get("REVIEWER_OLLAMA", "http://127.0.0.1:11434")
@@ -39,7 +39,7 @@ def ollama_start():
     exe = ollama_exe()
     if not exe:
         return False
-    _started = subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    _started = launch.start([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
     atexit.register(_started.terminate)
     for _ in range(40):
         if ollama_version():
@@ -173,7 +173,7 @@ def own_server(kind, kv):
     with socket.socket() as k:
         k.bind(("127.0.0.1", 0)); port = k.getsockname()[1]
     try:
-        p = subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,
+        p = launch.start([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,
                              env=server_env(kind, kv, port))
     except OSError:
         return None
