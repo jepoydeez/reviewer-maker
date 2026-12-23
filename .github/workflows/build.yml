@@ -9,6 +9,8 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,6 +26,7 @@ jobs:
       - name: Build the app
         run: |
           pip-licenses --format=plain-vertical --with-license-file --no-license-path --output-file THIRD_PARTY_LICENSES.txt
+          if (!(Test-Path THIRD_PARTY_LICENSES.txt)) { exit 1 }
           python packaging/version.py
           pyinstaller --noconfirm packaging/app.spec
       - name: Test the built app
