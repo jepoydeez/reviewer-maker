@@ -10,6 +10,7 @@ from .reader import PDFIUM, SUPPORTED, draw_page, ocr
 
 STATIC = Path(__file__).parent / "static"
 VERSION = __version__
+UPDATED = "Reviewer Maker was updated to version"
 BOOK_PAGES = 200            # a PDF longer than this is treated as a book, so nobody reads 900 pages by accident
 
 
@@ -745,11 +746,14 @@ def make_app(folder=None):
 
     s = db.settings()
     if s["last_version"] != VERSION:                       # the first start of this version
+        old = s["news"] if not s["news"].startswith(UPDATED) else ""           # a message about an earlier update is out of date
+        u = s["updates"]
+        if u.get("app") and not updates.newer(u["app"]["version"], VERSION):
+            db.set(updates={**u, "app": None})             # that is the version that was just installed
         if db.row("SELECT id FROM decks LIMIT 1"):
             db.backup()                                    # also when the installer was run by hand
-        if not s["news"] and db.row("SELECT id FROM decks LIMIT 1"):
-            db.set(news=f"Reviewer Maker was updated to version {VERSION}. Your decks, scores and settings are as you left them.")
-        if db.row("SELECT id FROM decks LIMIT 1") and not s["setup_done"]:
-            db.set(setup_done=True)
+            db.set(news=old or f"{UPDATED} {VERSION}. Your decks, scores and settings are as you left them.")
+            if not s["setup_done"]:
+                db.set(setup_done=True)
         db.set(last_version=VERSION)
     return app
