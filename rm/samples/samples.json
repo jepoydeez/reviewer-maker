@@ -1,0 +1,32 @@
+{
+  "pages": [
+    {"text": "Damped oscillations\nA mass on a spring with friction obeys\n$$m \\frac{d^2 x}{dt^2} + c \\frac{dx}{dt} + k x = 0$$\nThe damping ratio compares the damping with the critical damping:\n$$\\zeta = \\frac{c}{2 \\sqrt{k m}}$$\nIf $\\zeta < 1$ the motion is underdamped: the mass oscillates while its amplitude decays.\nIf $\\zeta = 1$ the motion is critically damped: the mass returns to rest in the shortest time without oscillating.\nIf $\\zeta > 1$ the motion is overdamped: the mass returns slowly without oscillating.\nThe damped frequency is always lower than the natural frequency:\n$$\\omega_d = \\omega_n \\sqrt{1 - \\zeta^2}$$\nA larger mass with the same spring gives a lower natural frequency, because $\\omega_n = \\sqrt{k/m}$."},
+    {"text": "Enzyme kinetics\nThe Michaelis-Menten equation gives the initial rate of an enzyme reaction:\n$$v = \\frac{V_{max} [S]}{K_m + [S]}$$\n$K_m$ is the substrate concentration at which the rate is half of $V_{max}$. A small $K_m$ means that the enzyme binds its substrate strongly.\nA competitive inhibitor binds to the active site. It raises the apparent $K_m$ and leaves $V_{max}$ unchanged, so enough substrate overcomes it.\nA noncompetitive inhibitor binds somewhere else on the enzyme. It lowers $V_{max}$ and leaves $K_m$ unchanged.\nAt very high substrate concentration the enzyme is saturated, and the rate no longer depends on $[S]$."},
+    {"text": "Hypothesis testing\nThe null hypothesis states that there is no effect. The p-value is the probability of data at least as extreme as the data observed, if the null hypothesis is true.\nA type I error rejects a true null hypothesis. Its probability is the significance level $\\alpha$.\nA type II error keeps a false null hypothesis. Its probability is $\\beta$, and the power of the test is $1 - \\beta$.\nA larger sample raises the power of a test at the same significance level.\nThe standard error of the mean falls with the square root of the sample size:\n$$SE = \\frac{s}{\\sqrt{n}}$$\nLowering $\\alpha$ makes a type I error less likely and a type II error more likely."}
+  ],
+  "questions": [
+    {"type": "tf", "question": "A critically damped system oscillates before it comes to rest.", "answer": "false"},
+    {"type": "mc", "question": "A mass on a spring has $\\zeta = 1.4$. How does it move after it is released?", "choices": ["It returns slowly without oscillating", "It oscillates with a decaying amplitude", "It oscillates with a constant amplitude", "It returns in the shortest possible time"], "answer": "It returns slowly without oscillating"},
+    {"type": "mc", "question": "What happens to the damping ratio if the damping coefficient $c$ doubles and nothing else changes?", "choices": ["It doubles", "It halves", "It stays the same", "It becomes four times as large"], "answer": "It doubles"},
+    {"type": "tf", "question": "The damped frequency is higher than the natural frequency.", "answer": "false"},
+    {"type": "mc", "question": "The mass on a spring is made four times as large. What happens to the natural frequency?", "choices": ["It halves", "It doubles", "It becomes a quarter", "It stays the same"], "answer": "It halves"},
+    {"type": "mc", "question": "Which kind of inhibitor can be overcome by adding more substrate?", "choices": ["A competitive inhibitor", "A noncompetitive inhibitor", "Both kinds", "Neither kind"], "answer": "A competitive inhibitor"},
+    {"type": "tf", "question": "An enzyme with a small $K_m$ binds its substrate weakly.", "answer": "false"},
+    {"type": "mc", "question": "At which substrate concentration is the rate equal to $V_{max}/2$?", "choices": ["$[S] = K_m$", "$[S] = 2 K_m$", "$[S] = K_m / 2$", "$[S] = V_{max}$"], "answer": "$[S] = K_m$"},
+    {"type": "mc", "question": "What does a noncompetitive inhibitor do?", "choices": ["It lowers $V_{max}$ and leaves $K_m$ unchanged", "It raises $K_m$ and leaves $V_{max}$ unchanged", "It lowers both $V_{max}$ and $K_m$", "It raises both $V_{max}$ and $K_m$"], "answer": "It lowers $V_{max}$ and leaves $K_m$ unchanged"},
+    {"type": "id", "question": "Which error rejects a null hypothesis that is true?", "answer": "type I error", "accept": ["type I", "type 1 error", "type 1"]},
+    {"type": "mc", "question": "A test has $\\beta = 0.2$. What is its power?", "choices": ["0.8", "0.2", "0.05", "1.2"], "answer": "0.8"},
+    {"type": "tf", "question": "The p-value is the probability that the null hypothesis is true.", "answer": "false"},
+    {"type": "mc", "question": "The sample size becomes four times as large. What happens to the standard error of the mean?", "choices": ["It halves", "It becomes a quarter", "It doubles", "It stays the same"], "answer": "It halves"},
+    {"type": "tf", "question": "Lowering $\\alpha$ makes a type II error more likely.", "answer": "true"}
+  ],
+  "write": [
+    {"pages": [1], "mix": {"mc": 2, "mtf": 2}},
+    {"pages": [2, 3], "mix": {"mc": 2, "tf": 2, "id": 1}}
+  ],
+  "pictures": [
+    {"file": "page1.jpg", "equations": ["m \\frac{d^2 x}{dt^2} + c \\frac{dx}{dt} + k x = 0", "\\zeta = \\frac{c}{2\\sqrt{k m}}", "x(t) = A e^{-\\zeta \\omega_n t} \\cos(\\omega_d t - \\varphi)", "\\omega_d = \\omega_n \\sqrt{1 - \\zeta^2}"]},
+    {"file": "page2.jpg", "equations": ["v = \\frac{V_{max} [S]}{K_m + [S]}", "\\frac{1}{v} = \\frac{K_m}{V_{max}} \\frac{1}{[S]} + \\frac{1}{V_{max}}", "V_{max} = k_{cat} [E]_0", "K_m = \\frac{k_{-1} + k_2}{k_1}"]},
+    {"file": "page3.jpg", "equations": ["J = -D \\frac{\\partial c}{\\partial x}", "\\frac{\\partial c}{\\partial t} = D \\frac{\\partial^2 c}{\\partial x^2}", "\\frac{c}{c_0} = 1 - \\frac{4}{\\pi} \\sum_{n=0}^{\\infty} \\frac{(-1)^n}{2n+1} \\exp\\left(-\\frac{(2n+1)^2 \\pi^2 D t}{4 L^2}\\right) \\cos\\frac{(2n+1) \\pi x}{2 L}", "M = c_0 A \\sqrt{\\frac{4 D t}{\\pi}}"]}
+  ]
+}

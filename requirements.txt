@@ -1,0 +1,14 @@
+flask>=3.0
+requests>=2.31
+pypdfium2>=5.0
+pillow>=11.0
+pi-heif>=1.0
+python-docx>=1.1
+python-pptx>=1.0
+numpy>=2.1
+onnxruntime-directml>=1.24; sys_platform == "win32"
+onnxruntime>=1.24; sys_platform != "win32"
+rapidocr>=3.10,<4
+psutil>=6.0
+keyring>=25.0
+pywebview>=6.0

@@ -1,0 +1,7 @@
+__pycache__/
+build/
+dist/
+.venv/
+packaging/version.txt
+packaging/icon.png
+THIRD_PARTY_LICENSES.txt
