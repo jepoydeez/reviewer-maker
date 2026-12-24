@@ -3,7 +3,7 @@ import json, os, re, secrets, subprocess, sys, threading, time, webbrowser
 from pathlib import Path
 from flask import Flask, abort, jsonify, request, send_from_directory
 from . import __version__
-from . import ai, cards, cloud, doubts, gpu, hardware, launch, maths, pace, report, trial, updates
+from . import ai, cards, cloud, doubts, gpu, hardware, launch, maths, online, pace, report, trial, updates
 from .db import DB, now
 from .jobs import Jobs, LIMITS
 from .reader import PDFIUM, SUPPORTED, draw_page, ocr
@@ -23,6 +23,7 @@ def make_app(folder=None):
     app.token, app.db, app.jobs, app.last_seen = token, db, jobs, now()
     cache = {}
     app.quit = lambda: None                      # app.py sets this
+    app.pick_folder = None                       # and this, when the app has its own window
     hardware.DOWNLOADED = db.dir / "models.json"
 
     def key_problem(who, text):
@@ -198,6 +199,7 @@ def make_app(folder=None):
         for c in cs:
             c["time"] = pace.times(c)
         own, n = pace.own_speed(db.rows("SELECT * FROM answers ORDER BY id DESC LIMIT 400"))
+        d["online"] = online.status(db, d)
         return jsonify(deck=d, pace={"own": own, "n": n, "needed": pace.NEEDED, "paces": pace.PACES, "shortest": pace.SHORTEST}, sources=db.rows("SELECT * FROM sources WHERE deck=? ORDER BY id", id), pages=pages, cards=cs,
                        batches=db.rows("SELECT id,route,status,error,made,dropped,mix FROM batches WHERE deck=? ORDER BY id", id))
 
@@ -590,7 +592,7 @@ def make_app(folder=None):
             return bad("That setting isn't valid.")
         if "vram_limit" in d:
             d["vram_limit"] = max(0, float(d["vram_limit"] or 0))
-        for k in ("speed", "ocr", "ocr_test", "version", "updates", "trials", "key_problem", "dismissed", "last_version"):
+        for k in ("speed", "ocr", "ocr_test", "version", "updates", "trials", "key_problem", "dismissed", "last_version", "online"):
             d.pop(k, None)
         db.set(**d)
         return jsonify(db.settings())
@@ -650,6 +652,118 @@ def make_app(folder=None):
     def cloud_models(who):
         p = cloud.ALL.get(who) or abort(404)
         return jsonify(models=p.models(), auto=p.pick("auto", wanted(who)))
+
+    # ---------- your server ----------
+    keeper = app.keeper = online.Keeper(db)
+
+    def server_url():
+        return db.settings()["online"]["url"] or abort(409)
+    app.register_error_handler(409, lambda e: bad("Connect your server on the Online page first."))
+
+    @app.get("/api/online")
+    def online_state():
+        """Everything the Online page shows. Without internet it still opens, and says so."""
+        out = {"secret": bool(cloud.get_key(online.NAME)), "url": db.settings()["online"]["url"], "problem": "", "decks": [], "players": [], "folders": bool(app.pick_folder)}
+        if out["url"]:
+            try:
+                out["decks"], out["players"] = online.call("GET", out["url"], "/decks")["decks"], online.players(out["url"])
+                online.sync(db, out["decks"])
+            except ai.AIError as e:
+                out["problem"] = str(e)
+        here = {d["uid"]: d for d in db.rows("SELECT id,uid,name,pub FROM decks")}
+        out["decks"] = [{**d, "here": here[d["id"]]["id"] if d["id"] in here else None} for d in out["decks"] if d["live"]]
+        return jsonify({**out, "backup": {k: v for k, v in db.settings()["online"].items() if k != "url"}})
+
+    @app.post("/api/online/secret")
+    def online_secret():
+        """Makes the secret once, or takes one you saved. Returned so the page can copy it; it is never shown or logged."""
+        d = request.json
+        if given := str(d.get("secret") or "").strip():
+            if not re.fullmatch(r"[\x21-\x7e]{32,200}", given):
+                return bad("That doesn't look like the secret. Copy only the secret itself, with no spaces or line breaks.")
+            return jsonify(ok=True, saved=cloud.set_key(online.NAME, given))
+        return jsonify(secret=cloud.get_key(online.NAME) or online.make_secret())
+
+    @app.post("/api/online/connect")
+    def online_connect():
+        url = online.address(request.json.get("url"))
+        r = online.call("GET", url)
+        keeper.set(url=url)
+        online.sync(db, online.call("GET", url, "/decks")["decks"])
+        return jsonify(ok=True, players=r["players"], decks=r["decks"])
+
+    @app.post("/api/online/folder")
+    def online_folder():
+        """Where the copies of everyone's progress go. Windows' own folder window opens, or a path can be typed."""
+        path = str(request.json.get("path") or "").strip().strip('"')
+        if not path:
+            if not app.pick_folder:
+                return bad("Type the folder's path.")
+            path = app.pick_folder()
+            if not path:
+                return jsonify(ok=False)
+        if not Path(path).is_absolute() or not Path(path).is_dir():
+            return bad("That folder doesn't exist. Type its whole path, such as C:\\Users\\you\\Documents.")
+        keeper.set(folder=str(Path(path)), problem="", at=0)
+        return jsonify(ok=True, saved=keeper.save() if db.settings()["online"]["url"] else None)
+
+    @app.post("/api/online/save")
+    def online_save():
+        if not db.settings()["online"]["folder"]:
+            return bad("Choose a folder first.")
+        server_url()
+        return jsonify(players=keeper.save())
+
+    @app.post("/api/online/players/<pid>/reset")
+    def reset_player(pid):
+        return jsonify(online.call("POST", server_url(), f"/players/{player_id(pid)}/reset"))
+
+    @app.delete("/api/online/players/<pid>")
+    def remove_player(pid):
+        return jsonify(online.call("DELETE", server_url(), f"/players/{player_id(pid)}"))
+
+    def player_id(pid):
+        return pid if re.fullmatch(r"[0-9a-f]{24}", pid) else abort(404)
+
+    @app.delete("/api/online/decks/<uid>")
+    def unpublish(uid):
+        if not re.fullmatch(r"[0-9a-f]{32}", uid):
+            abort(404)
+        r = online.call("DELETE", server_url(), "/decks/" + uid)
+        db.run("UPDATE decks SET pub='{}' WHERE uid=?", uid)
+        return jsonify(r)
+
+    def may_publish(id):
+        d = deck_or_404(id)
+        server_url()
+        if jobs.busy(id):
+            return bad("Wait for the current work on this deck to finish.")
+        if d["local_only"]:
+            return bad("This deck is set to stay on this computer. Turn that off in Deck options to publish it.")
+
+    def subject_of(d):
+        return " ".join(str(request.json.get("subject") or d["subject"] or "").split())[:40]
+
+    @app.post("/api/decks/<int:id>/preview")
+    def preview(id):
+        """What would be sent. The current checks run first, so a card made with older ones doesn't slip through. Nothing leaves this computer."""
+        if no := may_publish(id):
+            return no
+        found = jobs.recheck(id, False) if request.json.get("check") else None
+        body, left = online.package(db, id, subject_of(deck_or_404(id)))
+        d = deck_or_404(id)
+        subjects = sorted({x["subject"] for x in db.rows("SELECT subject FROM decks WHERE subject!=''")}, key=str.lower)
+        return jsonify(send=body, left=left, found=found, pub=d["pub"], url=server_url(), subjects=subjects)
+
+    @app.post("/api/decks/<int:id>/publish")
+    def publish(id):
+        if no := may_publish(id):
+            return no
+        subject = subject_of({"subject": ""})
+        if not subject:
+            return bad("Choose a subject first.")
+        return jsonify(online.publish(db, id, subject, str(request.json.get("hash") or "")))
+    threading.Thread(target=keeper.run, daemon=True).start()
 
     # ---------- updates ----------
     @app.post("/api/updates/<what>")
@@ -732,11 +846,17 @@ def make_app(folder=None):
         return jsonify(ok=True)
 
     LINKS = {"ollama": "https://ollama.com/download", "library": "https://ollama.com/search?c=vision", "releases": updates.PAGE,
+             "cloudflare": "https://dash.cloudflare.com/?to=/:account/workers-and-pages",
              **{f"{p.id}-key": p.keys for p in cloud.ALL.values()}, **{f"{p.id}-limits": p.limits for p in cloud.ALL.values()}}
 
     @app.post("/api/open/<what>")
     def open_link(what):
-        if what == "data" and sys.platform == "win32":
+        if what == "progress" and sys.platform == "win32":
+            f = Path(db.settings()["online"]["folder"] or "?") / online.FOLDER
+            if not f.is_dir():
+                return bad("Nothing was saved there yet.")
+            os.startfile(f)
+        elif what == "data" and sys.platform == "win32":
             os.startfile(db.dir)
         elif what == "report" and sys.platform == "win32" and cache.get("report"):
             subprocess.Popen(f'explorer /select,"{cache["report"]}"')

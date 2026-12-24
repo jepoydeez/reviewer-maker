@@ -1,5 +1,5 @@
 """Local storage. Everything lives in one folder on this computer."""
-import json, os, sqlite3, sys, threading, time
+import hashlib, json, os, sqlite3, sys, threading, time
 from pathlib import Path
 
 
@@ -44,16 +44,22 @@ DEFAULTS = {
     "ocr": "cpu", "ocr_test": {}, "skip_steps": True, "news": "", "version": 1, "pace": "normal", "pace_own": True, "pages_news": {},
     "openai_model": "auto", "openai_consent": False, "claude_model": "auto", "claude_consent": False, "key_problem": {},      # {"gemini": what went wrong}
     "auto_check": True, "updates": {}, "trials": {}, "dismissed": [], "last_version": "",
+    "online": {"url": "", "folder": "", "at": 0, "problem": "", "players": 0},                                                  # your server: see online.py
 }
-JSON_COLS = {"lines", "reasons", "choices", "accept", "pages", "mix", "eqs", "opts", "doubt"}
+JSON_COLS = {"lines", "reasons", "choices", "accept", "pages", "mix", "eqs", "opts", "doubt", "pub"}
 NEW = {"batches": {"log": "TEXT DEFAULT ''"},                                            # columns added since version 1.0
-       "decks": {"coverage": "TEXT DEFAULT ''"},
+       "decks": {"coverage": "TEXT DEFAULT ''", "uid": "TEXT DEFAULT ''",                # uid: a permanent ID. The row number can be used again after a deletion
+                 "subject": "TEXT DEFAULT ''", "pub": "TEXT DEFAULT '{}'"},              # pub: what was published last
        "sources": {"role": "TEXT DEFAULT 'main'", "opts": "TEXT DEFAULT '{}'"},          # role: main or book
        "pages": {"eqs": "TEXT DEFAULT '[]'", "final": "INTEGER DEFAULT 0", "section": "TEXT DEFAULT ''",
                  "doubt": "TEXT DEFAULT '[]'", "second": "TEXT DEFAULT ''"},                                           # parts of a page that aren't certain: see doubts.py
        "cards": {"src": "TEXT DEFAULT ''", "note": "TEXT DEFAULT ''",
                  "aside": "TEXT DEFAULT ''", "keep": "INTEGER DEFAULT 0",                 # why a card was set aside, and whether you put it back
+                 "uid": "TEXT DEFAULT ''",
                  "late": "INTEGER DEFAULT 0"}}                                            # how often time ran out
+
+
+LAYOUT = 7                                                       # raise this when older data has to be brought up to date
 
 
 class DB:
@@ -75,15 +81,30 @@ class DB:
         """Brings older data up to date, after saving a copy of it."""
         has = {t: {r[1] for r in self.con.execute(f"PRAGMA table_info({t})")} for t in NEW}
         v = self.settings()["version"]
-        if v < 6 and self.con.execute("SELECT 1 FROM decks").fetchone():
+        if v < LAYOUT and self.con.execute("SELECT 1 FROM decks").fetchone():
             self.backup()                                       # before anything else is touched
         for t, cols in NEW.items():
             for name, what in cols.items():
                 if name not in has[t]:
                     self.con.execute(f"ALTER TABLE {t} ADD COLUMN {name} {what}")
+        for t in ("decks", "cards"):                            # every new row gets its permanent ID by itself, whichever way it is added
+            self.con.execute(f"CREATE TRIGGER IF NOT EXISTS {t}_uid AFTER INSERT ON {t} WHEN NEW.uid='' BEGIN "
+                             f"UPDATE {t} SET uid=lower(hex(randomblob(16))) WHERE id=NEW.id; END")
         self.con.commit()
-        if v >= 6:
+        if v >= LAYOUT:
             return
+        for t, what in (("decks", "name"), ("cards", "question")):
+            # Older rows get an ID worked out from what they are, so every copy of the same data, such as a backup, gets the same ones.
+            for r in self.con.execute(f"SELECT id,created,{what} AS what FROM {t} WHERE uid=''").fetchall():
+                uid = hashlib.sha256(json.dumps([t, r["id"], r["created"], r["what"]]).encode()).hexdigest()[:32]
+                self.con.execute(f"UPDATE {t} SET uid=? WHERE id=?", (uid, r["id"]))
+        self.con.commit()
+        if v < 6:
+            self.older(v)
+        self.set(version=LAYOUT)
+
+    def older(self, v):
+        """Data from before version 2."""
         if v < 2:
             self.reorder()
         if v < 3:
@@ -93,12 +114,16 @@ class DB:
         from .repair import pages, upgrade
         pages(self)
         upgrade(self)
-        self.set(version=6)
 
     def backup(self):
         """Saves a copy in the backups folder, before something that can't be undone."""
         (self.dir / "backups").mkdir(exist_ok=True)
-        self.copy_to(self.dir / "backups" / time.strftime("reviewer-%Y-%m-%d-%H%M%S.db"))
+        name, n = time.strftime("reviewer-%Y-%m-%d-%H%M%S"), 1
+        path = self.dir / "backups" / f"{name}.db"
+        while path.exists():                                    # two in the same second must not replace each other
+            n += 1
+            path = self.dir / "backups" / f"{name}-{n}.db"
+        self.copy_to(path)
 
     def copy_to(self, path):
         """A complete copy in one file, including changes still waiting in the -wal file."""

@@ -16,6 +16,8 @@ def parts(tmp):
         assert c.get("/static/" + f).status_code == 200, f
     assert c.get("/api/setup", headers=h).json["advice"]["models"]
     yield "server", "pages and settings"
+    assert c.get("/api/online", headers=h).json["url"] == "" and c.post("/api/online/save", headers=h, json={}).status_code == 400
+    yield "online page", "present"
 
     a, words = reader.test_picture()
     t0 = time.time()

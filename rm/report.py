@@ -1,8 +1,8 @@
 """Builds the troubleshooting report. It stays on this computer until the user sends it to someone."""
-import json, os, platform, sys, tempfile, time, zipfile
+import json, os, platform, sqlite3, sys, tempfile, time, zipfile
 from importlib import metadata
 from pathlib import Path
-from . import ai, cloud, reader, updates
+from . import ai, cloud, online, reader, updates
 
 PARTS = ("flask", "requests", "pypdfium2", "pillow", "numpy", "onnxruntime", "onnxruntime-directml", "rapidocr", "pywebview", "keyring")
 
@@ -30,7 +30,8 @@ def version(name):
 
 def build(db, hw, app_version, folder=None):
     """Writes the zip and returns its path. Your AI keys are kept in Windows, not in these files, and are removed if one turns up anyway."""
-    keys = [k.strip() for who in cloud.ALL if (k := cloud.get_key(who) or "").strip()]
+    keys = [k.strip() for who in (*cloud.ALL, online.NAME) if (k := cloud.get_key(who) or "").strip()]
+    keys += [online.owner_key(k) for k in keys[-1:] if cloud.get_key(online.NAME)]
     home = str(Path.home())
 
     def clean(text):
@@ -47,6 +48,9 @@ def build(db, hw, app_version, folder=None):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         copy = Path(tmp) / "reviewer.db"
         db.copy_to(copy)
+        con = sqlite3.connect(copy)
+        con.execute("VACUUM")                                    # text that was deleted stays inside the file until this
+        con.close()
         if any(k.encode() in copy.read_bytes() for k in keys):
             raise ValueError("One of your AI keys is written inside a deck. Remove it from that card or page, then export again.")
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:

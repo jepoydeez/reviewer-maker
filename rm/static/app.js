@@ -35,6 +35,7 @@ async function api(path, method = "GET", body) {
   if (!r.ok) throw Error(d.error || "That didn't work. Try again.");
   return d;
 }
+async function copy(t) { try { await navigator.clipboard.writeText(t); } catch { const a = document.createElement("textarea"); a.value = t; ($("#dlg[open]") || document.body).append(a); a.select(); document.execCommand("copy"); a.remove(); } }
 let toastT;
 function toast(m) { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = "none", 5500); }
 const go = f => async (...a) => { try { return await f(...a); } catch (e) { toast(e.message); } };
@@ -89,9 +90,9 @@ function drawSide() {
   const cur = view.id;
   $("#side").innerHTML = `<div class="brand">Reviewer Maker</div>` + S.decks.map(d => `<button class="item" data-deck="${d.id}" aria-current="${cur === d.id}">
     <span title="${esc(d.name)}">${esc(d.name)}</span>${d.flags ? `<span class="tab-flag" title="${plural(d.flags, "flag")}">${d.flags}</span>` : `<span class="soft small">${d.cards || ""}</span>`}</button>`).join("") +
-    `<button class="item" id="newdeck"><span class="ok">+ New deck</span></button><div class="foot">${notices()}<button class="item" id="set" aria-current="${view.name === "settings"}"><span>Settings</span></button></div>`;
+    `<button class="item" id="newdeck"><span class="ok">+ New deck</span></button><div class="foot">${notices()}<button class="item" id="net" aria-current="${view.name === "online"}"><span>Online</span></button><button class="item" id="set" aria-current="${view.name === "settings"}"><span>Settings</span></button></div>`;
   on("#side [data-deck]", "click", (_, b) => openDeck(+b.dataset.deck));
-  on("#newdeck", "click", newDeck); on("#set", "click", openSettings); on("#side [data-new]", "click", async (_, b) => { await openSettings(); $("#" + b.dataset.new)?.scrollIntoView(); });
+  on("#newdeck", "click", newDeck); on("#set", "click", openSettings); on("#net", "click", openOnline); on("#side [data-new]", "click", async (_, b) => { await openSettings(); $("#" + b.dataset.new)?.scrollIntoView(); });
 }
 // What needs your attention: a new version, a newer or better model, a key that stopped working.
 const isNew = x => x && !S.settings.dismissed.includes(x);
@@ -116,7 +117,7 @@ function newDeck() {
 }
 function draw() {
   const m = $("#main"), top = m.scrollTop;
-  ({home: drawHome, start: drawStart, deck: drawDeck, settings: drawSettings, study: drawStudy, book: drawBook})[view.name]();
+  ({home: drawHome, start: drawStart, deck: drawDeck, settings: drawSettings, study: drawStudy, book: drawBook, online: drawOnline, publish: drawPublish})[view.name]();
   m.scrollTop = view.keep ? top : 0; view.keep = false;
 }
 function drawHome() {
@@ -144,8 +145,9 @@ function drawDeck() {
   if (view.tab === "aside" && !aside) view.tab = "cards";
   const strong = ready ? "study" : readable ? "make" : "";
   $("#main").innerHTML = `<div class="wrap">${S.settings.news ? `<div class="note row" style="margin-bottom:18px"><div class="grow">${esc(S.settings.news).replace(/\n/g, "<br>")}</div><button class="btn" id="seen">Got it</button></div>` : ""}<div class="row"><div class="grow"><h1>${esc(d.name)}</h1>
-      <p class="soft">${plural(ready, "card")} ready${f.length ? `, ${plural(f.length, "flag")} to check` : ""}${d.local_only ? ". Stays on this computer" : ""}</p></div>
+      <p class="soft">${plural(ready, "card")} ready${f.length ? `, ${plural(f.length, "flag")} to check` : ""}${d.local_only ? ". Stays on this computer" : ""}${pubLine(d.online)}</p></div>
       <button class="btn" id="opts">Deck options</button>
+      <button class="btn" id="pub" ${ready && !working ? "" : "disabled"}>${d.online.at ? "Update published deck" : "Publish"}</button>
       <button class="btn ${strong === "make" ? "main" : ""}" id="make" ${readable && !working ? "" : "disabled"}>Make cards</button>
       <button class="btn ${strong === "study" ? "main" : ""}" id="study" ${ready ? "" : "disabled"}>Study</button></div>
     ${left.length && !working ? `<div class="note red row" style="margin-top:16px"><div class="grow">${plural(left.length, "part")} of your notes still ${left.length === 1 ? "needs" : "need"} cards. ${esc(left.find(b => b.error)?.error || "")}</div>
@@ -157,7 +159,7 @@ function drawDeck() {
     <div id="tab"></div></div>`;
   on("[data-tab]", "click", (_, b) => { if (!leaving()) return; view.editing = false; view.tab = b.dataset.tab; view.keep = true; draw(); });
   on("#seen", "click", async () => { S.settings = await api("settings", "PATCH", {news: ""}); view.keep = true; draw(); });
-  on("#make", "click", () => makeDialog()); on("#study", "click", () => studyDialog()); on("#opts", "click", deckOptions);
+  on("#make", "click", () => makeDialog()); on("#study", "click", () => studyDialog()); on("#opts", "click", deckOptions); on("#pub", "click", openPublish);
   on("#cont", "click", async () => { await api(`decks/${d.id}/continue`, "POST", {route: $("#croute").value}); await refresh(); draw(); });
   on("#drop", "click", async () => { await api(`decks/${d.id}/batches`, "DELETE"); await loadDeck(d.id); draw(); });
   wirePaste(paste);
@@ -169,7 +171,7 @@ function deckOptions() {
     <label class="pick"><input type="checkbox" id="lo" ${d.local_only ? "checked" : ""}><span>Keep this deck on this computer</span></label>
     <div class="row"><button class="btn main" id="save">Save</button><button class="btn" data-close>Cancel</button><span class="grow"></span><button class="btn bad" id="del">Delete deck</button></div></div>`, x => {
       on("#save", "click", async () => { await api("decks/" + d.id, "PATCH", {name: $("#n").value, local_only: $("#lo").checked}); x.close(); await loadDeck(d.id); await refresh(); draw(); }, x);
-      on("#del", "click", () => ask("Delete this deck?", `This removes ${plural(D.cards.length, "card")} and the app's copies of its files. Your original files are not touched. It can't be undone.`, "Delete deck",
+      on("#del", "click", () => ask("Delete this deck?", `This removes ${plural(D.cards.length, "card")} and the app's copies of its files. Your original files are not touched. It can't be undone.${d.online.at ? " The published copy stays online until you unpublish it on the Online page." : ""}`, "Delete deck",
         async () => { await api("decks/" + d.id, "DELETE"); D = null; view = {name: "home"}; await refresh(); draw(); }), x);
     });
 }
@@ -503,8 +505,7 @@ function pasteBox(p) {
 function wirePaste(p) {
   if (!p.length) return;
   on("#pd", "click", async () => { await api(`decks/${D.deck.id}/batches`, "DELETE"); await loadDeck(D.deck.id); draw(); });
-  on("#pc", "click", async () => { const t = (await api(`batches/${p[0].id}/prompt`)).prompt;
-    try { await navigator.clipboard.writeText(t); } catch { const a = document.createElement("textarea"); a.value = t; document.body.append(a); a.select(); document.execCommand("copy"); a.remove(); }
+  on("#pc", "click", async () => { await copy((await api(`batches/${p[0].id}/prompt`)).prompt);
     toast("Prompt copied. Paste it into your AI."); });
   on("#pg", "click", async () => { const r = await api(`batches/${p[0].id}/reply`, "POST", {text: $("#pr").value}); await loadDeck(D.deck.id); await refresh(); view.tab = r.flagged ? "flags" : "cards"; draw();
     toast(`Added ${plural(r.made, "card")}${r.flagged ? `, ${r.flagged} flagged` : ""}${r.dropped ? `. ${r.dropped} unusable or repeated` : ""}.`); });
@@ -763,6 +764,84 @@ function watchOllama() {
   if (waiting) return;
   waiting = setInterval(async () => { if (view.name !== "start") { clearInterval(waiting); waiting = null; return; }
     try { const x = await api("setup"); if (x.ollama.found) { clearInterval(waiting); waiting = null; await api("ollama/start", "POST").catch(() => {}); setup = await api("setup"); view.keep = true; draw(); } } catch {} }, 5000);
+}
+
+// ---------- your server: publishing, players and the copies of everyone's progress ----------
+let N = null, P = null;                           // what the Online page and the preview show
+const date = t => t ? new Date(t * 1000).toLocaleDateString([], {dateStyle: "medium"}) : "";
+const moment = t => t ? new Date(t * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : "";
+const pubLine = p => p.at ? `. Published ${esc(date(p.at))}${p.changed ? `, <b class="red">changed since</b>` : ""}` : "";
+async function openOnline() { if (!leaving()) return; study = null; view = {name: "online"}; drawSide(); $("#main").innerHTML = `<div class="wrap soft">Asking your server</div>`; N = await api("online"); if (view.name === "online") draw(); }
+async function redoOnline() { N = await api("online"); await refresh(); if (view.name === "online") { view.keep = true; draw(); } }
+function drawOnline() {
+  const n = N, b = n.backup, on_ = n.url && !n.problem, step = (i, t, body) => `<div class="stack tight" style="padding:16px 2px"><h3>${i}. ${t}</h3>${body}</div>`;
+  const link = `<div class="sheet lines" style="padding-top:4px;padding-bottom:4px">
+      ${step(1, "Give your server the secret", `<p class="soft">The app and your server recognise each other by one shared secret. It is kept in Windows Credential Manager. Press Copy secret, then paste it in Cloudflare as a secret named SERVER_SECRET. Don't send it to anyone.</p><div class="row"><button class="btn ${n.url ? "" : "main"}" id="cs">Copy secret</button><button class="btn link" data-open="cloudflare">Open Cloudflare</button>${n.secret ? "" : `<button class="btn link" id="us">Use a secret I saved</button>`}</div>`)}
+      ${step(2, "Connect", `<form id="cf" class="row" style="flex-wrap:nowrap"><input type="text" id="cu" autocomplete="off" spellcheck="false" aria-label="Your server's address" value="${esc(n.url)}" placeholder="https://reviewer-maker.your-name.workers.dev"><button class="btn">Connect</button></form>`)}</div>`;
+  $("#main").innerHTML = `<div class="wrap stack" style="gap:26px;max-width:900px"><div class="row"><h1 class="grow">Online</h1>${n.url ? `<button class="btn" id="again">Refresh</button>` : ""}</div>
+  ${n.url ? "" : `<p>Connect your own server to publish decks for the mobile app. Nothing is sent until you press Publish on a deck.</p>${link}`}
+  ${n.problem ? `<div class="note red">${esc(n.problem)}</div>` : ""}
+  ${on_ ? `<section class="stack"><h2>Published decks</h2>${n.decks.length ? `<div class="sheet scroll"><table><thead><tr><th>Deck</th><th>Subject</th><th>Cards</th><th>Last published</th><th></th></tr></thead><tbody>${n.decks.map(d =>
+      `<tr><td><b>${esc(d.name)}</b>${d.here ? "" : `<br><span class="soft small">No longer on this computer</span>`}</td><td>${esc(d.subject)}</td><td>${d.cards}</td><td>${esc(moment(d.updated))}</td><td><div class="row">${d.here ? `<button class="btn link" data-deck2="${d.here}">Open</button>` : ""}<button class="btn link red" data-un="${d.id}">Unpublish</button></div></td></tr>`).join("")}</tbody></table></div>` : `<p class="soft">None yet. Open a deck and press Publish.</p>`}</section>
+    <section class="stack"><h2>Players</h2>${n.players.length ? `<div class="sheet scroll"><table><thead><tr><th>Username</th><th>Joined</th><th>Last used</th><th>Signed in on</th><th></th></tr></thead><tbody>${n.players.map(p =>
+      `<tr><td><b>${esc(p.name)}</b>${p.reset ? `<br><span class="soft small">Waiting for a new PIN</span>` : p.locked ? `<br><span class="soft small">Waiting after wrong attempts</span>` : ""}</td><td>${esc(date(p.created))}</td><td>${esc(date(p.seen))}</td><td>${plural(p.devices, "device")}</td>
+      <td><div class="row"><button class="btn link" data-rp="${p.id}">Reset PIN</button><button class="btn link red" data-xp="${p.id}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : `<p class="soft">Nobody has made an account yet.</p>`}</section>` : ""}
+  ${n.url ? `<section class="stack"><h2>Copy of everyone's progress</h2><p>While the app is open with internet, it saves the list of players and their progress to a folder every half hour, with one dated copy for each of the last 30 days. PINs are never in it.</p>
+      <div class="row"><span class="grow" style="overflow-wrap:anywhere">${b.folder ? `${esc(b.folder)}\\Reviewer Maker progress<br><span class="soft small">${b.at ? `Last saved ${esc(moment(b.at))}, ${plural(b.players, "player")}.` : "Nothing saved yet."}</span>` : "No folder chosen."}</span>
+        ${b.folder ? `<button class="btn link" data-open="progress">Open folder</button><button class="btn" id="sn">Save now</button>` : ""}<button class="btn ${b.folder ? "" : "main"}" id="fo">${b.folder ? "Change folder" : "Choose folder"}</button></div>
+      ${b.problem ? `<div class="note red">${esc(b.problem)}</div>` : ""}</section>
+    <details ${n.problem ? "open" : ""}><summary>Connection</summary><div style="margin-top:10px">${link}</div></details>` : ""}</div>`;
+  const deckOf = id => n.decks.find(d => d.id === id), playerOf = id => n.players.find(p => p.id === id);
+  on("#again", "click", openOnline);
+  on("#cs", "click", async () => { const r = await api("online/secret", "POST"); await copy(r.secret); toast("Secret copied. Paste it in Cloudflare, and nowhere else."); await redoOnline(); });
+  on("#us", "click", () => dialog(`<form class="stack"><h2>Use a secret I saved</h2><p>For when you set up the app on another computer.</p><label class="field">Secret<input type="password" id="sv" autocomplete="off" required></label><div class="row"><button class="btn main">Save</button><button type="button" class="btn" data-close>Cancel</button></div></form>`,
+    d => on("form", "submit", async e => { e.preventDefault(); await api("online/secret", "POST", {secret: $("#sv").value}); d.close(); await redoOnline(); toast("Secret saved."); }, d)));
+  on("#cf", "submit", async e => { e.preventDefault(); const r = await api("online/connect", "POST", {url: $("#cu").value}); await redoOnline(); toast(`Connected. ${plural(r.decks, "deck")} published, ${plural(r.players, "player")}.`); });
+  on("#main [data-open]", "click", (_, x) => api("open/" + x.dataset.open, "POST"));
+  on("[data-deck2]", "click", (_, x) => openDeck(+x.dataset.deck2));
+  on("[data-un]", "click", (_, x) => { const d = deckOf(x.dataset.un); ask("Unpublish this deck?", `"${d.name}" and its ${plural(d.cards, "card")} are removed from the server, and players can't use it any more. The deck on this computer stays as it is.`, "Unpublish", async () => { await api("online/decks/" + d.id, "DELETE"); await redoOnline(); toast("Unpublished."); }); });
+  on("[data-xp]", "click", (_, x) => { const p = playerOf(x.dataset.xp); ask(`Remove ${p.name}?`, "Their account and progress are deleted from the server. It can't be undone. They can still make a new account.", "Remove player", async () => { await api("online/players/" + p.id, "DELETE"); await redoOnline(); toast(`${p.name} was removed.`); }); });
+  on("[data-rp]", "click", (_, x) => { const p = playerOf(x.dataset.rp); ask(`Reset the PIN of ${p.name}?`, "Make sure it is really them asking. Their old PIN and recovery code stop working and they are signed out everywhere. You get a one-time code to give them.", "Reset PIN", async () => {
+    const r = await api(`online/players/${p.id}/reset`, "POST"); await redoOnline();
+    dialog(`<div class="stack"><h2>One-time code for ${esc(p.name)}</h2><p style="font:600 22px/1.4 Consolas,monospace;user-select:all">${esc(r.code)}</p><p>Give it to them privately. They choose Forgot PIN, then type their username, this code and a new PIN. It works once, for ${r.hours} hours, and isn't shown again.</p><div class="row"><button class="btn main" id="cc">Copy code</button><button class="btn" data-close>Done</button></div></div>`,
+      d => on("#cc", "click", async () => { await copy(r.code); toast("Code copied."); }, d)); }); });
+  on("#sn", "click", async () => { try { const r = await api("online/save", "POST"); toast(`Saved the progress of ${plural(r.players, "player")}.`); } finally { await redoOnline(); } });
+  on("#fo", "click", async () => { if (n.folders) { const r = await api("online/folder", "POST"); await redoOnline(); if (r.ok) toast("Folder chosen."); } else
+    dialog(`<form class="stack"><h2>Folder for the copies</h2><label class="field">Path<input type="text" id="fp" required value="${esc(b.folder)}"></label><div class="row"><button class="btn main">Save</button><button type="button" class="btn" data-close>Cancel</button></div></form>`,
+      d => on("form", "submit", async e => { e.preventDefault(); await api("online/folder", "POST", {path: $("#fp").value}); d.close(); await redoOnline(); }, d)); });
+}
+
+// The preview: exactly what Publish sends
+async function openPublish() {
+  if (!leaving()) return;
+  if (!S.settings.online.url) { await openOnline(); return toast("Connect your server first."); }
+  const p = await api(`decks/${D.deck.id}/preview`, "POST", {check: true});
+  await loadDeck(D.deck.id); await refresh(); P = p; study = null; view = {name: "publish", id: D.deck.id, subject: p.send.subject}; draw(); drawSide();
+}
+function drawPublish() {
+  const s = P.send, l = P.left, f = P.found, out = [l.flagged && `${plural(l.flagged, "flagged card")}`, l.aside && `${plural(l.aside, "card")} set aside`].filter(Boolean);
+  $("#main").innerHTML = `<div class="wrap stack" style="max-width:860px;gap:20px"><div><h1>${P.pub.at ? "Update" : "Publish"} ${esc(s.name)}</h1><p class="soft">Nothing has been sent yet. This page shows everything that will be.</p></div>
+    ${f?.found || f?.aside ? `<div class="note red">The current checks found something: ${[f.found && `${plural(f.found, "card")} flagged`, f.aside && `${plural(f.aside, "card")} set aside`].filter(Boolean).join(" and ")}. They stay here until you look at them.</div>` : ""}
+    <div class="sheet stack"><label class="field" style="max-width:360px">Subject<input type="text" id="sj" list="sl" maxlength="40" value="${esc(view.subject)}" placeholder="Heat Transfer"><datalist id="sl">${P.subjects.map(x => `<option value="${esc(x)}">`).join("")}</datalist><span class="soft small">Players are ranked by subject. Use the same words for decks that belong together.</span></label>
+      <div><b>Sent to ${esc(P.url)}:</b> the deck's name, its subject and ${plural(s.cards.length, "card")}. For each card, the text below, its difficulty, the time it should take and the name of its source and page.</div>
+      <div><b>Stays on this computer:</b> ${out.length ? out.join(", ") + ", " : ""}your files, the text and pictures of their pages, the quoted passages and your scores.${l.quoting ? ` The explanation of ${plural(l.quoting, "card")} is left out because it repeats a passage word for word.` : ""}</div>
+      <div class="row"><button class="btn main" id="yes" ${s.cards.length ? "" : "disabled"}>${P.pub.at ? "Update" : "Publish"} ${plural(s.cards.length, "card")}</button><button class="btn" id="no">Cancel</button></div></div>
+    <div class="sheet lines">${s.cards.map((c, i) => `<div class="stack tight"><div class="q">${i + 1}. ${rich(c.question)}</div>${c.choices.length ? `<ul class="choices small">${c.choices.map(x => `<li class="${x === c.answer ? "ok" : ""}">${rich(x)}${x === c.answer ? " (right answer)" : ""}</li>`).join("")}</ul>` : `<div class="ok q">${rich(shown(c))}</div>`}
+      ${c.accept.length && c.type === "id" ? `<div class="small">Also accepted: ${c.accept.map(rich).join(", ")}</div>` : ""}${c.explanation ? `<div class="small">${rich(c.explanation)}</div>` : ""}${noteBox(c)}
+      <div class="soft small">${TYPES[c.type]}${c.topic ? ", " + esc(c.topic) : ""}, difficulty ${c.difficulty}, ${Math.round(c.base + c.extra)} s. ${esc(c.source)}</div></div>`).join("")}</div>
+    <details><summary>The same as raw data</summary><pre class="sheet small" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto">${esc(JSON.stringify(s, null, 1))}</pre></details></div>`;
+  on("#no", "click", () => openDeck(view.id));
+  on("#sj", "input", e => { view.subject = e.target.value; });
+  on("#yes", "click", async (_, b) => {
+    const subject = view.subject.trim().replace(/\s+/g, " ");
+    if (!subject) { $("#sj").focus(); return toast("Choose a subject first."); }
+    b.disabled = true;
+    try {
+      if (subject !== P.send.subject) { const cards = JSON.stringify(P.send.cards), p = await api(`decks/${view.id}/preview`, "POST", {subject}); const same = JSON.stringify(p.send.cards) === cards; P = p; if (!same) { view.keep = true; draw(); return toast("The deck changed. Look at the new preview first."); } }
+      const r = await api(`decks/${view.id}/publish`, "POST", {subject, hash: P.send.hash});
+      await openDeck(view.id); toast(`Published ${plural(r.cards, "card")}.`);
+    } finally { if (b.isConnected) b.disabled = false; }
+  });
 }
 
 // ---------- start ----------

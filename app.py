@@ -55,13 +55,18 @@ def main():
             import webview
             w = webview.create_window(NAME, url, width=1240, height=820, min_size=(760, 560))
             app.quit = lambda: (done.set(), w.destroy())
+
+            def pick():
+                got = w.create_file_dialog(webview.FileDialog.FOLDER)
+                return got[0] if got else None
+            app.pick_folder = pick
             webview.start()
             app.db.checkpoint()
             return
         except Exception as e:
             if done.is_set():
                 return
-            app.quit = done.set
+            app.quit, app.pick_folder = done.set, None
             print("The app window could not open, so your browser will be used instead.", e)
     webbrowser.open(url)
     print("Reviewer Maker is running. It stops by itself about 5 minutes after you close its browser tab.\n" + url)
