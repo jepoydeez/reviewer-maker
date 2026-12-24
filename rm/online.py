@@ -7,7 +7,7 @@ import csv, hashlib, hmac, io, json, os, re, secrets, threading, time
 from pathlib import Path
 from urllib.parse import urlsplit
 import requests
-from . import cloud, pace
+from . import cards, cloud, maths, pace
 from .ai import AIError
 
 NAME = "online"                                 # the name of the secret in Credential Manager
@@ -15,7 +15,6 @@ FOLDER = "Reviewer Maker progress"
 EVERY = 1800                                    # seconds between two copies of the progress
 KEEP = 30                                       # how many dated copies are kept
 QUOTED = 12                                     # this many words in a row from the page is a quoted passage
-DEFAULT = {"url": "", "folder": "", "at": 0, "problem": "", "players": 0}
 
 
 # ---------- the connection ----------
@@ -109,6 +108,8 @@ def package(db, deck, subject):
                     "correction": c["correction"] or "", "explanation": why, "note": c["note"] or "", "topic": c["topic"] or "", "difficulty": min(3, max(1, c["difficulty"] or 1)),
                     "source": (c["src"] or (source_line(c["file"], c["page_label"]) if c["file"] else ""))[:300], "base": t["base"], "extra": t["extra"]})
     body = {"name": d["name"], "subject": subject, "cards": out}
+    if (d.get("sent") or {}).get("player"):                    # its answers are no news to the player who sent it, so it earns them little
+        body.update(author=d["sent"]["player"], sent=d["sent"]["id"])
     return {**body, "hash": hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()}, left
 
 
@@ -162,6 +163,64 @@ def sync(db, on_server):
             db.update("decks", d["id"], pub=new, **({"subject": s["subject"]} if s else {}))
 
 
+# ---------- decks players send in, and typed answers they want checked ----------
+def missing(e):
+    """The server is from before version 1.2, which didn't know these."""
+    return "nothing here" in str(e)
+
+
+def inbox(url):
+    """(decks waiting for you, answers players want checked)"""
+    try:
+        return call("GET", url, "/submitted")["decks"], call("GET", url, "/checks")["checks"]
+    except AIError as e:
+        if missing(e):
+            return [], []
+        raise
+
+
+def take(db, url, id):
+    """Brings a deck a player sent to this computer. Every card is flagged, and only you can clear that: there is no page to check it against."""
+    if had := next((d for d in db.rows("SELECT id,sent FROM decks") if (d["sent"] or {}).get("id") == id), None):
+        return had["id"]
+    d = call("GET", url, "/submitted/" + id)
+    who = str(d["from_name"])[:40]
+    deck = db.insert("decks", name=str(d["name"])[:80], subject=str(d["subject"])[:40], created=time.time(), sent={"id": id, "player": str(d["player"]), "name": who, "at": d["at"]})
+    seen = []
+    for c in d["cards"]:
+        t = {k: str(c.get(k) or "").strip() for k in ("question", "answer", "correction", "explanation", "topic", "note")}
+        kind, choices, accept = c.get("type"), [str(x) for x in c.get("choices") or []], [str(x) for x in c.get("accept") or [] if str(x).strip()]
+        why = [f"{who} sent this card. Check that it is right before it is ranked."]
+        if kind == "flip" or kind not in cards.TYPES:
+            kind = "id"
+            why.append("It was a flip card. Shorten the answer to what a player can type, or delete the card.")
+        if kind == "mtf" and t["answer"] == "false" and not t["correction"]:
+            kind = "tf"
+        if kind == "mtf" and t["answer"] == "false" and not (accept and accept[0] in t["question"]):
+            why.append("The app doesn't know which part of the statement is wrong. Press Edit and type it.")
+        row = maths.mark_card({"type": kind, "choices": choices if kind == "mc" else [], "accept": accept, "evidence": "", **t})
+        if kind == "mc" and row["answer"] not in row["choices"]:
+            row.update(choices=choices, answer=t["answer"])
+        if cards.is_repeat(row, seen):
+            why.append("Another card already asks this.")
+        seen.append(row)
+        src = str(c.get("source") or "").strip()
+        db.insert("cards", deck=deck, type=kind, **{k: row[k] for k in ("question", "choices", "answer", "accept", "correction", "explanation")}, note=t["note"], topic=t["topic"][:60], difficulty=min(3, max(1, int(c.get("difficulty") or 1))),
+                  status="flagged", reasons=why, src=(src or f"Sent by {who}")[:300], created=time.time())
+    call("POST", url, "/submitted/" + id, {"state": "taken"})
+    return deck
+
+
+def settle(db, url, uid, key, text, ok):
+    """Your word on a typed answer. If it is right, the server gives everyone who typed it the points, and the card here accepts it too."""
+    r = call("POST", url, "/checks", {"card": uid, "key": key, "ok": bool(ok)})
+    if ok:
+        for c in db.rows("SELECT id,accept FROM cards WHERE uid=? AND type='id'", uid):
+            if text not in c["accept"]:
+                db.update("cards", c["id"], accept=[*c["accept"], text])
+    return r
+
+
 # ---------- a copy of everyone's progress ----------
 def _write(path, data):
     """Replaces a file only once the new one is complete."""
@@ -170,37 +229,75 @@ def _write(path, data):
     os.replace(part, path)
 
 
-def save_progress(url, folder, today=None):
-    """Saves players.csv and progress.json, and one dated copy a day. Returns the number of players."""
+def rounds(url, out, ids, fresh=False):
+    """Every ranked round, one in a line. Only the new ones are asked for; all of them again after a decision changed old ones."""
+    path, kept, last = out / "rounds.jsonl", [], 0
+    if path.exists() and not fresh:
+        try:
+            for l in path.read_text(encoding="utf-8").splitlines():
+                r = json.loads(l)
+                last = max(last, r["seq"])
+                if r["player"] in ids:                           # a deleted account leaves this copy too
+                    kept.append(r)
+        except (ValueError, KeyError, TypeError):                # damaged: start over
+            kept, last = [], 0
+    after = last
+    while after is not None:
+        d = call("GET", url, f"/progress?what=rounds&after={after}")
+        kept += [r for r in d["rounds"] if r["player"] in ids]
+        after = d["next"]
+    _write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept).encode())
+    return len(kept)
+
+
+def save_progress(url, folder, today=None, fresh=False):
+    """Saves players.csv, points.csv, rounds.jsonl and progress.json, and one dated copy a day. Returns the number of players."""
     base = Path(folder)
     if not base.is_dir():
         raise AIError("The folder for the progress copies can't be found. If it is on another drive, connect it, or choose a new folder.")
     ps, ds = players(url), call("GET", url, "/decks")["decks"]
-    out = base / FOLDER
+    try:
+        more = call("GET", url, "/progress")
+    except AIError as e:
+        if not missing(e):
+            raise
+        more = None
+    out, names = base / FOLDER, {p["id"]: p["name"] for p in ps}
     day = lambda t: time.strftime("%Y-%m-%d", time.localtime(t))
-    table = io.StringIO()
-    w = csv.writer(table, lineterminator="\r\n")
-    w.writerow(["Username", "Joined", "Last used", "Devices signed in", "Waiting for a new PIN"])
-    w.writerows([p["name"], day(p["created"]), day(p["seen"]), p["devices"], "yes" if p["reset"] else ""] for p in ps)
+
+    def table(head, rows):
+        t = io.StringIO()
+        w = csv.writer(t, lineterminator="\r\n")
+        w.writerow(head)
+        w.writerows(rows)
+        return t.getvalue().encode("utf-8-sig")
+    st = {s["player"]: s for s in (more or {}).get("stats", [])}
+    lists = {"players.csv": table(["Username", "Joined", "Last used", "Devices signed in", "Waiting for a new PIN", "Ranked rounds", "Answers", "Right"],
+                                  ([p["name"], day(p["created"]), day(p["seen"]), p["devices"], "yes" if p["reset"] else "", *(st.get(p["id"], {}).get(k, 0) for k in ("rounds", "answers", "right"))] for p in ps))}
+    if more:
+        lists["points.csv"] = table(["Username", "Subject", "Points", "Answers", "Last played"], ([names[r["player"]], r["subject"], r["points"], r["answers"], day(r["last"])] for r in sorted(more["ratings"], key=lambda r: (r["subject"], -r["points"])) if r["player"] in names))
     whole = json.dumps({"saved": time.strftime("%Y-%m-%d %H:%M:%S"), "server": url, "players": [{k: p[k] for k in ("id", "name", "created", "seen")} for p in ps],
-                        "decks": [{k: d[k] for k in ("id", "name", "subject", "live", "version", "cards", "created", "updated")} for d in ds]}, indent=1, ensure_ascii=False).encode()
+                        "decks": [{k: d[k] for k in ("id", "name", "subject", "live", "version", "cards", "created", "updated")} for d in ds], **(more or {})}, indent=1, ensure_ascii=False).encode()
     try:
         (out / "history").mkdir(parents=True, exist_ok=True)
-        _write(out / "players.csv", table.getvalue().encode("utf-8-sig"))
+        for name, data in lists.items():
+            _write(out / name, data)
+        if more:
+            rounds(url, out, set(names), fresh)
         _write(out / "progress.json", whole)
         _write(out / "history" / f"progress-{today or time.strftime('%Y-%m-%d')}.json", whole)
         dated = sorted(p for p in (out / "history").glob("progress-*.json") if re.fullmatch(r"progress-\d{4}-\d\d-\d\d\.json", p.name))
         for old in dated[:-KEEP]:
             old.unlink(missing_ok=True)
     except OSError as e:
-        raise AIError(f"The progress could not be saved in that folder. Close players.csv if it is open in Excel. ({e.strerror or type(e).__name__})")
+        raise AIError(f"The progress could not be saved in that folder. Close players.csv and points.csv if they are open in Excel. ({e.strerror or type(e).__name__})")
     return len(ps)
 
 
 class Keeper:
     """Saves the progress while the app is open: soon after it starts, then every half hour. It only downloads."""
     def __init__(self, db):
-        self.db, self.lock, self.tried = db, threading.Lock(), 0
+        self.db, self.lock, self.tried, self.fresh = db, threading.Lock(), 0, True
 
     def set(self, **kw):
         self.db.set(online={**self.db.settings()["online"], **kw})
@@ -210,12 +307,22 @@ class Keeper:
             self.tried = time.time()
             o = self.db.settings()["online"]
             try:
-                n = save_progress(o["url"], o["folder"])
+                n = save_progress(o["url"], o["folder"], fresh=self.fresh)
+                self.fresh = False
             except AIError as e:
                 self.set(problem=str(e))
                 raise
             self.set(at=time.time(), problem="", players=n)
+            self.look()
             return n
+
+    def look(self):
+        """Counts what players sent, so that the menu can show it."""
+        try:
+            r = call("GET", self.db.settings()["online"]["url"])
+            self.set(submitted=int(r.get("submitted") or 0), checks=int(r.get("checks") or 0))
+        except AIError:
+            pass
 
     def due(self):
         o = self.db.settings()["online"]
@@ -227,6 +334,9 @@ class Keeper:
             try:
                 if self.due():
                     self.save()
+                elif self.db.settings()["online"]["url"] and time.time() - self.tried >= EVERY:      # no folder chosen
+                    self.tried = time.time()
+                    self.look()
             except AIError:
                 pass                                             # kept in the settings and shown on the Online page
             except Exception as e:

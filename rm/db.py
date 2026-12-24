@@ -44,12 +44,13 @@ DEFAULTS = {
     "ocr": "cpu", "ocr_test": {}, "skip_steps": True, "news": "", "version": 1, "pace": "normal", "pace_own": True, "pages_news": {},
     "openai_model": "auto", "openai_consent": False, "claude_model": "auto", "claude_consent": False, "key_problem": {},      # {"gemini": what went wrong}
     "auto_check": True, "updates": {}, "trials": {}, "dismissed": [], "last_version": "",
-    "online": {"url": "", "folder": "", "at": 0, "problem": "", "players": 0},                                                  # your server: see online.py
+    "online": {"url": "", "folder": "", "at": 0, "problem": "", "players": 0, "submitted": 0, "checks": 0},                                                  # your server: see online.py
 }
-JSON_COLS = {"lines", "reasons", "choices", "accept", "pages", "mix", "eqs", "opts", "doubt", "pub"}
+JSON_COLS = {"lines", "reasons", "choices", "accept", "pages", "mix", "eqs", "opts", "doubt", "pub", "sent"}
 NEW = {"batches": {"log": "TEXT DEFAULT ''"},                                            # columns added since version 1.0
        "decks": {"coverage": "TEXT DEFAULT ''", "uid": "TEXT DEFAULT ''",                # uid: a permanent ID. The row number can be used again after a deletion
-                 "subject": "TEXT DEFAULT ''", "pub": "TEXT DEFAULT '{}'"},              # pub: what was published last
+                 "subject": "TEXT DEFAULT ''", "pub": "TEXT DEFAULT '{}'",               # pub: what was published last
+                 "sent": "TEXT DEFAULT '{}'"},                                       # sent: which player sent this deck in
        "sources": {"role": "TEXT DEFAULT 'main'", "opts": "TEXT DEFAULT '{}'"},          # role: main or book
        "pages": {"eqs": "TEXT DEFAULT '[]'", "final": "INTEGER DEFAULT 0", "section": "TEXT DEFAULT ''",
                  "doubt": "TEXT DEFAULT '[]'", "second": "TEXT DEFAULT ''"},                                           # parts of a page that aren't certain: see doubts.py
@@ -59,7 +60,7 @@ NEW = {"batches": {"log": "TEXT DEFAULT ''"},                                   
                  "late": "INTEGER DEFAULT 0"}}                                            # how often time ran out
 
 
-LAYOUT = 7                                                       # raise this when older data has to be brought up to date
+LAYOUT = 8                                                       # raise this when older data has to be brought up to date
 
 
 class DB:

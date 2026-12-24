@@ -103,7 +103,7 @@ def make_app(folder=None):
 
     @app.get("/static/<path:p>")
     def static_files(p):
-        return send_from_directory(STATIC, p)
+        return send_from_directory(STATIC, p, mimetype="text/javascript" if p.endswith(".js") else None)     # some programs change what Windows says a .js file is
 
     @app.get("/page-image/<name>")
     def page_image(name):
@@ -663,11 +663,13 @@ def make_app(folder=None):
     @app.get("/api/online")
     def online_state():
         """Everything the Online page shows. Without internet it still opens, and says so."""
-        out = {"secret": bool(cloud.get_key(online.NAME)), "url": db.settings()["online"]["url"], "problem": "", "decks": [], "players": [], "folders": bool(app.pick_folder)}
+        out = {"secret": bool(cloud.get_key(online.NAME)), "url": db.settings()["online"]["url"], "problem": "", "decks": [], "players": [], "submitted": [], "checks": [], "folders": bool(app.pick_folder)}
         if out["url"]:
             try:
                 out["decks"], out["players"] = online.on_server(out["url"]), online.players(out["url"])
                 online.sync(db, out["decks"])
+                out["submitted"], out["checks"] = online.inbox(out["url"])
+                keeper.set(submitted=len(out["submitted"]), checks=len(out["checks"]))
             except ai.AIError as e:
                 out["problem"] = str(e)
         here = {d["uid"]: d for d in db.rows("SELECT id,uid,name,pub FROM decks")}
@@ -721,6 +723,26 @@ def make_app(folder=None):
     @app.delete("/api/online/players/<pid>")
     def remove_player(pid):
         return jsonify(online.call("DELETE", server_url(), f"/players/{player_id(pid)}"))
+
+    @app.post("/api/online/submitted/<sid>/take")
+    def take_deck(sid):
+        """A deck a player sent comes to this computer, every card flagged. The server then drops its copy of the cards."""
+        deck = online.take(db, server_url(), player_id(sid))
+        keeper.look()
+        return jsonify(deck=deck)
+
+    @app.post("/api/online/submitted/<sid>/decline")
+    def decline_deck(sid):
+        return jsonify(online.call("POST", server_url(), "/submitted/" + player_id(sid), {"state": "declined", "note": str(request.json.get("note") or "").strip()[:300]}))
+
+    @app.post("/api/online/checks")
+    def settle_check():
+        d = request.json
+        if not re.fullmatch(r"[0-9a-f]{32}", str(d.get("card"))) or not isinstance(d.get("ok"), bool):
+            return bad("That answer isn't valid.")
+        r = online.settle(db, server_url(), d["card"], str(d.get("key") or ""), str(d.get("text") or "").strip(), d["ok"])
+        keeper.fresh = True                                      # rounds that were saved before have changed
+        return jsonify(r)
 
     def player_id(pid):
         return pid if re.fullmatch(r"[0-9a-f]{24}", pid) else abort(404)
