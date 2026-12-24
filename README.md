@@ -47,7 +47,8 @@ Cards that an exam wouldn't ask, such as a number from one worked example, one v
 ## Publish to your own server (optional)
 The **Online** page connects the app to a server of your own, which the mobile app will use. The server is a separate project.
 - The app makes a secret, which you paste into the server once. It is kept in Windows Credential Manager.
-- **Publish** first shows everything that will be sent: the deck's name and subject, and each ready card with the name of its source and page. Flagged and set-aside cards, files, page pictures and quoted passages are never sent. A deck marked **Keep this deck on this computer** can't be published.
+- **Publish or share** asks what a deck is for. A ranked deck keeps its answers on the server. A deck shared for Study can be added by anyone with its link, answers included. A deck is never both.
+- It first shows everything that will be sent: the deck's name and subject, and each ready card with the name of its source and page. Flagged and set-aside cards, files, page pictures and quoted passages are never sent. A deck marked **Keep this deck on this computer** can't be published.
 - You can reset a player's PIN, remove a player, and keep a copy of everyone's progress in a folder.
 
 ## Your data

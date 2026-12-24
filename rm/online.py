@@ -112,31 +112,52 @@ def package(db, deck, subject):
     return {**body, "hash": hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()}, left
 
 
+KINDS = {"ranked": "decks", "study": "shared"}      # what a deck is published for, and where the server keeps it. A deck is one or the other, because sharing shows the answers
+
+
+def link(url, code):
+    """The address players open for a deck."""
+    return f"{url}/d/{code[:5]}-{code[5:]}" if code else ""
+
+
+def on_server(url):
+    """Every deck on the server, each with its kind."""
+    out = [{**d, "kind": "ranked"} for d in call("GET", url, "/decks")["decks"]]
+    try:
+        return out + [{**d, "kind": "study"} for d in call("GET", url, "/shared")["decks"]]
+    except AIError as e:
+        if "nothing here" in str(e):                # a server from before version 1.1 knows only ranked decks
+            return out
+        raise
+
+
 def status(db, d):
     """How the published copy of a deck compares with the one here."""
     p = d["pub"] or {}
-    return {**p, "changed": bool(p) and package(db, d["id"], d["subject"])[0]["hash"] != p["hash"]}
+    return {**p, "link": link(db.settings()["online"]["url"], p.get("code") or ""), "changed": bool(p.get("hash")) and package(db, d["id"], d["subject"])[0]["hash"] != p["hash"]}
 
 
-def publish(db, deck, subject, seen):
-    """Sends a deck. `seen` is the checksum of the preview, so what is sent is what was shown."""
+def publish(db, deck, subject, seen, kind="ranked"):
+    """Sends a deck, for ranked play or shared for Study. `seen` is the checksum of the preview, so what is sent is what was shown."""
     d = db.row("SELECT * FROM decks WHERE id=?", deck)
     body, _ = package(db, deck, subject)
     if body["hash"] != seen:
         raise AIError("This deck changed after the preview. Look at the new preview first.")
-    r = call("PUT", db.settings()["online"]["url"], "/decks/" + d["uid"], body, 120)
+    r = call("PUT", db.settings()["online"]["url"], f"/{KINDS[kind]}/{d['uid']}", body, 120)
     if r.get("hash") != seen or r.get("cards") != len(body["cards"]):
         raise AIError("The server's answer doesn't match what was sent. Publish this deck again.")
-    db.update("decks", deck, subject=subject, pub={"hash": seen, "version": r["version"], "at": r["updated"], "cards": r["cards"], "subject": subject})
+    db.update("decks", deck, subject=subject, pub={**({"was": True} if kind == "study" or (d["pub"] or {}).get("was") else {}), "kind": kind, "code": r.get("code") or "", "hash": seen, "version": r["version"], "at": r["updated"], "cards": r["cards"], "subject": subject})
     return r
 
 
 def sync(db, on_server):
     """The server knows best what is published. Corrects this computer's notes about it, for example after a publish whose answer got lost."""
-    live = {d["id"]: d for d in on_server if d["live"]}
+    live, was = {d["id"]: d for d in on_server if d["live"]}, {d["id"] for d in on_server if d["kind"] == "study"}
     for d in db.rows("SELECT id,uid,subject,pub FROM decks"):
         s = live.get(d["uid"])
-        new = {"hash": s["hash"], "version": s["version"], "at": s["updated"], "cards": s["cards"], "subject": s["subject"]} if s else {}
+        new = {"kind": s["kind"], "code": s.get("code") or "", "hash": s["hash"], "version": s["version"], "at": s["updated"], "cards": s["cards"], "subject": s["subject"]} if s else {}
+        if d["uid"] in was:                         # it was shared for Study at some time, so its answers are out
+            new["was"] = True
         if new != (d["pub"] or {}):
             db.update("decks", d["id"], pub=new, **({"subject": s["subject"]} if s else {}))
 

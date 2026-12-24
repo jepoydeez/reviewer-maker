@@ -666,12 +666,12 @@ def make_app(folder=None):
         out = {"secret": bool(cloud.get_key(online.NAME)), "url": db.settings()["online"]["url"], "problem": "", "decks": [], "players": [], "folders": bool(app.pick_folder)}
         if out["url"]:
             try:
-                out["decks"], out["players"] = online.call("GET", out["url"], "/decks")["decks"], online.players(out["url"])
+                out["decks"], out["players"] = online.on_server(out["url"]), online.players(out["url"])
                 online.sync(db, out["decks"])
             except ai.AIError as e:
                 out["problem"] = str(e)
         here = {d["uid"]: d for d in db.rows("SELECT id,uid,name,pub FROM decks")}
-        out["decks"] = [{**d, "here": here[d["id"]]["id"] if d["id"] in here else None} for d in out["decks"] if d["live"]]
+        out["decks"] = [{**d, "here": here[d["id"]]["id"] if d["id"] in here else None, "link": online.link(out["url"], d.get("code") or "")} for d in out["decks"] if d["live"]]
         return jsonify({**out, "backup": {k: v for k, v in db.settings()["online"].items() if k != "url"}})
 
     @app.post("/api/online/secret")
@@ -689,7 +689,7 @@ def make_app(folder=None):
         url = online.address(request.json.get("url"))
         r = online.call("GET", url)
         keeper.set(url=url)
-        online.sync(db, online.call("GET", url, "/decks")["decks"])
+        online.sync(db, online.on_server(url))
         return jsonify(ok=True, players=r["players"], decks=r["decks"])
 
     @app.post("/api/online/folder")
@@ -725,12 +725,14 @@ def make_app(folder=None):
     def player_id(pid):
         return pid if re.fullmatch(r"[0-9a-f]{24}", pid) else abort(404)
 
-    @app.delete("/api/online/decks/<uid>")
-    def unpublish(uid):
+    @app.delete("/api/online/<any(decks,shared):where>/<uid>")
+    def unpublish(where, uid):
+        """Takes a deck off the server, whether it is ranked or shared for Study."""
         if not re.fullmatch(r"[0-9a-f]{32}", uid):
             abort(404)
-        r = online.call("DELETE", server_url(), "/decks/" + uid)
-        db.run("UPDATE decks SET pub='{}' WHERE uid=?", uid)
+        r = online.call("DELETE", server_url(), f"/{where}/{uid}")
+        for d in db.rows("SELECT id,pub FROM decks WHERE uid=?", uid):
+            db.update("decks", d["id"], pub={"was": True} if where == "shared" or (d["pub"] or {}).get("was") else {})
         return jsonify(r)
 
     def may_publish(id):
@@ -762,7 +764,11 @@ def make_app(folder=None):
         subject = subject_of({"subject": ""})
         if not subject:
             return bad("Choose a subject first.")
-        return jsonify(online.publish(db, id, subject, str(request.json.get("hash") or "")))
+        kind = str(request.json.get("kind") or "ranked")
+        if kind not in online.KINDS:
+            return bad("Choose ranked play or Study.")
+        r = online.publish(db, id, subject, str(request.json.get("hash") or ""), kind)
+        return jsonify({**r, "link": online.link(server_url(), r.get("code") or "")})
     threading.Thread(target=keeper.run, daemon=True).start()
 
     # ---------- updates ----------
