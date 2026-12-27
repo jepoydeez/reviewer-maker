@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS answers(id INTEGER PRIMARY KEY, card INTEGER REFERENC
   result TEXT, secs REAL, allowed REAL, base REAL, type TEXT, topic TEXT);
 CREATE TABLE IF NOT EXISTS terms(id INTEGER PRIMARY KEY, uid TEXT UNIQUE, topic TEXT, shown TEXT, accept TEXT DEFAULT '[]', easy TEXT, medium TEXT, hard TEXT,
   source TEXT, credit TEXT DEFAULT '', evidence TEXT DEFAULT '', doubt TEXT DEFAULT '[]', status TEXT DEFAULT 'new', approved TEXT DEFAULT '', edited INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS suggestions(id TEXT PRIMARY KEY, player TEXT, name TEXT, at INTEGER, kind TEXT, state TEXT, reply TEXT DEFAULT '', changed INTEGER, about TEXT DEFAULT '{}', text TEXT,
+  attached INTEGER DEFAULT 0, gone INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, player TEXT, name TEXT, at INTEGER, auto INTEGER, note TEXT DEFAULT '', data TEXT);
 CREATE INDEX IF NOT EXISTS ix1 ON pages(source); CREATE INDEX IF NOT EXISTS ix2 ON cards(deck);
 """
 
@@ -46,10 +49,11 @@ DEFAULTS = {
     "ocr": "cpu", "ocr_test": {}, "skip_steps": True, "news": "", "version": 1, "pace": "normal", "pace_own": True, "pages_news": {},
     "openai_model": "auto", "openai_consent": False, "claude_model": "auto", "claude_consent": False, "key_problem": {},      # {"gemini": what went wrong}
     "terms_pub": {},                                                                            # the crossword terms that were published last: see terms.py
+    "feedback": {}, "usage": {},                                                                # what players sent, and how much of the free limit is used: see feedback.py
     "auto_check": True, "updates": {}, "trials": {}, "dismissed": [], "last_version": "",
     "online": {"url": "", "folder": "", "at": 0, "problem": "", "players": 0, "submitted": 0, "checks": 0},                                                  # your server: see online.py
 }
-JSON_COLS = {"lines", "reasons", "choices", "accept", "pages", "mix", "eqs", "opts", "doubt", "pub", "sent"}
+JSON_COLS = {"lines", "reasons", "choices", "accept", "pages", "mix", "eqs", "opts", "doubt", "pub", "sent", "about", "data"}
 NEW = {"batches": {"log": "TEXT DEFAULT ''"},                                            # columns added since version 1.0
        "decks": {"coverage": "TEXT DEFAULT ''", "uid": "TEXT DEFAULT ''",                # uid: a permanent ID. The row number can be used again after a deletion
                  "subject": "TEXT DEFAULT ''", "pub": "TEXT DEFAULT '{}'",               # pub: what was published last
@@ -63,7 +67,7 @@ NEW = {"batches": {"log": "TEXT DEFAULT ''"},                                   
                  "late": "INTEGER DEFAULT 0"}}                                            # how often time ran out
 
 
-LAYOUT = 9                                                       # raise this when older data has to be brought up to date
+LAYOUT = 10                                                      # raise this when older data has to be brought up to date
 
 
 class DB:

@@ -46,6 +46,10 @@ def address(url):
     return f"{p.scheme}://{p.hostname}{f':{port}' if port else ''}"
 
 
+class Full(AIError):
+    """Cloudflare's free limit for today is used up."""
+
+
 def call(method, url, path="", data=None, timeout=60):
     secret = cloud.get_key(NAME)
     if not secret:
@@ -65,6 +69,8 @@ def call(method, url, path="", data=None, timeout=60):
         raise AIError("The server doesn't accept this app's secret. Copy the secret again and paste it in Cloudflare.")
     if d.get("code") == "setup":
         raise AIError("The server doesn't have the secret yet. Paste it in Cloudflare, then try again.")
+    if d.get("code") == "full":
+        raise Full(str(d["error"])[:300])
     if not r.ok:
         raise AIError(str(d.get("error") or "The server refused that.")[:300])
     return d
@@ -252,7 +258,7 @@ def rounds(url, out, ids, fresh=False, what="rounds"):
     return len(kept)
 
 
-def save_progress(url, folder, today=None, fresh=False):
+def save_progress(url, folder, today=None, fresh=False, more_files=None):
     """Saves players.csv, points.csv, rounds.jsonl and progress.json, and one dated copy a day. Returns the number of players."""
     base = Path(folder)
     if not base.is_dir():
@@ -284,6 +290,8 @@ def save_progress(url, folder, today=None, fresh=False):
         (out / "history").mkdir(parents=True, exist_ok=True)
         for name, data in lists.items():
             _write(out / name, data)
+        for name, data in (more_files or {}).items():
+            _write(out / name, data)
         if more:
             rounds(url, out, set(names), fresh)
             rounds(url, out, set(names), fresh, "puzzles")
@@ -310,7 +318,9 @@ class Keeper:
             self.tried = time.time()
             o = self.db.settings()["online"]
             try:
-                n = save_progress(o["url"], o["folder"], fresh=self.fresh)
+                self.feedback(o["url"])
+                from . import feedback
+                n = save_progress(o["url"], o["folder"], fresh=self.fresh, more_files={"feedback.json": feedback.copy(self.db)})
                 self.fresh = False
             except AIError as e:
                 self.set(problem=str(e))
@@ -321,9 +331,29 @@ class Keeper:
 
     def look(self):
         """Counts what players sent, so that the menu can show it."""
+        url = self.db.settings()["online"]["url"]
         try:
-            r = call("GET", self.db.settings()["online"]["url"])
+            r = call("GET", url)
+            self.usage(r.get("usage"))
             self.set(submitted=int(r.get("submitted") or 0), checks=int(r.get("checks") or 0) + int(r.get("words") or 0))
+        except Full:
+            self.usage(None, True)
+        except AIError:
+            pass
+
+    def usage(self, u, full=False):
+        """Notes how much of today's free limit is used. full: the server refused because nothing is left."""
+        if u or full:
+            old = self.db.settings()["usage"]
+            self.db.set(usage={**(u or old), "at": time.time(), **({"full": int(time.time() // 86400)} if full else {})})
+
+    def feedback(self, url):
+        """Suggestions and reports. A problem with them must not stop the copy of the progress."""
+        from . import feedback
+        try:
+            feedback.sync(self.db, url)
+        except Full:
+            self.usage(None, True)
         except AIError:
             pass
 
@@ -339,6 +369,7 @@ class Keeper:
                     self.save()
                 elif self.db.settings()["online"]["url"] and time.time() - self.tried >= EVERY:      # no folder chosen
                     self.tried = time.time()
+                    self.feedback(self.db.settings()["online"]["url"])
                     self.look()
             except AIError:
                 pass                                             # kept in the settings and shown on the Online page

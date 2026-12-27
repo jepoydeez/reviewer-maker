@@ -91,3 +91,10 @@ summary{cursor:pointer} #keys,#local,#updates{scroll-margin-top:14px}
 
 /* crossword terms */
 .term{scroll-margin:14px} .term[aria-current=true]{border-color:var(--green);box-shadow:inset 3px 0 0 var(--green)} .term .split>div:first-child{position:static}
+
+/* feedback and the free limit */
+.said{white-space:pre-wrap;overflow-wrap:anywhere} .found{background:var(--tint);box-shadow:-10px 0 0 var(--tint),10px 0 0 var(--tint)} .num{text-align:right;font-variant-numeric:tabular-nums}
+.tab-flag.warn{background:var(--hl);color:var(--ink);outline:1px solid var(--rule)} .answer-to{flex-wrap:nowrap}
+.gauge{position:relative;height:12px;background:var(--rule);border-radius:4px;overflow:hidden} .gauge i{display:block;height:100%;background:var(--green);border-radius:0 4px 4px 0} .gauge.alarm i{background:var(--red)} .gauge s{position:absolute;top:0;bottom:0;width:2px;background:var(--sheet)}
+.chart{position:relative;margin:8px 0} .chart svg{display:block;width:100%;height:auto} .chart text{font-size:11px;fill:var(--soft)} .chart .day:hover path,.chart .day:focus path{opacity:.75} .chart .day:focus{outline:none}
+.tip{position:absolute;top:0;background:var(--ink);color:var(--sheet);padding:7px 10px;border-radius:4px;pointer-events:none;white-space:nowrap}

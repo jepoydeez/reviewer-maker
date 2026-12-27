@@ -3,7 +3,7 @@ import json, os, re, secrets, subprocess, sys, threading, time, webbrowser
 from pathlib import Path
 from flask import Flask, abort, jsonify, request, send_from_directory
 from . import __version__
-from . import ai, cards, cloud, doubts, gpu, hardware, launch, maths, online, pace, report, terms, trial, updates
+from . import ai, cards, cloud, doubts, feedback, gpu, hardware, launch, maths, online, pace, report, terms, trial, updates
 from .db import DB, now
 from .jobs import Jobs, LIMITS
 from .reader import PDFIUM, SUPPORTED, draw_page, ocr
@@ -137,7 +137,7 @@ def make_app(folder=None):
             FROM decks d ORDER BY d.created DESC""")
         s = db.settings()
         js = sorted((j for j in jobs.list.values() if not j.get("quiet")), key=lambda j: -j["id"])[:30]
-        return jsonify(decks=decks, jobs=[{k: v for k, v in j.items() if k != "stop"} for j in js], settings=db.settings(),
+        return jsonify(decks=decks, jobs=[{k: v for k, v in j.items() if k != "stop"} for j in js], settings={**db.settings(), "feedback": {k: v for k, v in db.settings()["feedback"].items() if k in ("new", "errors")}}, usage=feedback.meter(db.settings()["usage"]),
                        ready=[k for k in cloud.ALL if s[k + "_consent"] and cloud.has_key(k)])
 
     @app.post("/api/jobs/<int:id>/stop")
@@ -592,7 +592,7 @@ def make_app(folder=None):
             return bad("That setting isn't valid.")
         if "vram_limit" in d:
             d["vram_limit"] = max(0, float(d["vram_limit"] or 0))
-        for k in ("speed", "ocr", "ocr_test", "version", "updates", "trials", "key_problem", "dismissed", "last_version", "online"):
+        for k in ("speed", "ocr", "ocr_test", "version", "updates", "trials", "key_problem", "dismissed", "last_version", "online", "feedback", "usage", "terms_pub"):
             d.pop(k, None)
         db.set(**d)
         return jsonify(db.settings())
@@ -663,19 +663,61 @@ def make_app(folder=None):
     @app.get("/api/online")
     def online_state():
         """Everything the Online page shows. Without internet it still opens, and says so."""
-        out = {"secret": bool(cloud.get_key(online.NAME)), "url": db.settings()["online"]["url"], "problem": "", "decks": [], "players": [], "submitted": [], "checks": [], "crossword": None, "asks": [], "folders": bool(app.pick_folder)}
+        out = {"secret": bool(cloud.get_key(online.NAME)), "url": db.settings()["online"]["url"], "problem": "", "decks": [], "players": [], "submitted": [], "checks": [], "crossword": None, "asks": [], "folders": bool(app.pick_folder), "usage": None}
         if out["url"]:
             try:
+                keeper.usage(online.call("GET", out["url"]).get("usage"))
                 out["decks"], out["players"] = online.on_server(out["url"]), online.players(out["url"])
                 online.sync(db, out["decks"])
                 out["submitted"], out["checks"] = online.inbox(out["url"])
                 out["crossword"], out["asks"] = terms_there(out["url"])
                 keeper.set(submitted=len(out["submitted"]), checks=len(out["checks"]) + len(out["asks"]))
+            except online.Full as e:
+                keeper.usage(None, True)
+                out["problem"] = str(e)
             except ai.AIError as e:
                 out["problem"] = str(e)
+            out["usage"] = feedback.meter(db.settings()["usage"])
         here = {d["uid"]: d for d in db.rows("SELECT id,uid,name,pub FROM decks")}
         out["decks"] = [{**d, "here": here[d["id"]]["id"] if d["id"] in here else None, "link": online.link(out["url"], d.get("code") or "")} for d in out["decks"] if d["live"]]
         return jsonify({**out, "backup": {k: v for k, v in db.settings()["online"].items() if k != "url"}})
+
+    # ---------- what players sent ----------
+    @app.get("/api/feedback")
+    def all_feedback():
+        """The page. It opens without internet too, with what is on this computer."""
+        problem, known, url = "", True, server_url()
+        try:
+            known = feedback.sync(db, url)
+        except ai.AIError as e:
+            problem = str(e)
+        return jsonify({**feedback.page(db), "problem": problem, "known": known, "kinds": feedback.KINDS, "states": feedback.STATES})
+
+    @app.post("/api/feedback/seen")
+    def feedback_seen():
+        feedback.looked(db)
+        return jsonify(ok=True)
+
+    @app.post("/api/feedback/hide")
+    def hide_error():
+        feedback.hide(db, str(request.json.get("key") or ""), bool(request.json.get("on")))
+        return jsonify(ok=True)
+
+    @app.post("/api/feedback/export")
+    def export_feedback():
+        out = report.downloads() / time.strftime("Reviewer feedback %Y-%m-%d %H%M%S.json")
+        try:
+            out.write_text(json.dumps(feedback.export(db, request.json.get("names") is True), indent=1, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            return bad("The file could not be saved in your Downloads folder.")
+        cache["feedback"] = out
+        return jsonify(name=out.name, folder=str(out.parent))
+
+    @app.post("/api/feedback/<sid>")
+    def answer_feedback(sid):
+        d = request.json
+        feedback.decide(db, server_url(), player_id(sid), str(d.get("state")), str(d.get("reply") or "").strip())
+        return jsonify(ok=True)
 
     # ---------- the crossword's terms ----------
     def terms_there(url):
@@ -963,8 +1005,8 @@ def make_app(folder=None):
             os.startfile(f)
         elif what == "data" and sys.platform == "win32":
             os.startfile(db.dir)
-        elif what == "report" and sys.platform == "win32" and cache.get("report"):
-            subprocess.Popen(f'explorer /select,"{cache["report"]}"')
+        elif what in ("report", "feedback") and sys.platform == "win32" and cache.get(what):
+            subprocess.Popen(f'explorer /select,"{cache[what]}"')
         elif what in LINKS:
             webbrowser.open(LINKS[what])
         return jsonify(ok=True)
