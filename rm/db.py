@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY, deck INTEGER REFERENC
   made INTEGER DEFAULT 0, dropped INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS answers(id INTEGER PRIMARY KEY, card INTEGER REFERENCES cards(id) ON DELETE CASCADE, at REAL,
   result TEXT, secs REAL, allowed REAL, base REAL, type TEXT, topic TEXT);
+CREATE TABLE IF NOT EXISTS terms(id INTEGER PRIMARY KEY, uid TEXT UNIQUE, topic TEXT, shown TEXT, accept TEXT DEFAULT '[]', easy TEXT, medium TEXT, hard TEXT,
+  source TEXT, credit TEXT DEFAULT '', evidence TEXT DEFAULT '', doubt TEXT DEFAULT '[]', status TEXT DEFAULT 'new', approved TEXT DEFAULT '', edited INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ix1 ON pages(source); CREATE INDEX IF NOT EXISTS ix2 ON cards(deck);
 """
 
@@ -43,6 +45,7 @@ DEFAULTS = {
     "gemini_consent": False, "use_office": True, "theme": "auto", "setup_done": False, "speed": {}, "make": {},
     "ocr": "cpu", "ocr_test": {}, "skip_steps": True, "news": "", "version": 1, "pace": "normal", "pace_own": True, "pages_news": {},
     "openai_model": "auto", "openai_consent": False, "claude_model": "auto", "claude_consent": False, "key_problem": {},      # {"gemini": what went wrong}
+    "terms_pub": {},                                                                            # the crossword terms that were published last: see terms.py
     "auto_check": True, "updates": {}, "trials": {}, "dismissed": [], "last_version": "",
     "online": {"url": "", "folder": "", "at": 0, "problem": "", "players": 0, "submitted": 0, "checks": 0},                                                  # your server: see online.py
 }
@@ -60,7 +63,7 @@ NEW = {"batches": {"log": "TEXT DEFAULT ''"},                                   
                  "late": "INTEGER DEFAULT 0"}}                                            # how often time ran out
 
 
-LAYOUT = 8                                                       # raise this when older data has to be brought up to date
+LAYOUT = 9                                                       # raise this when older data has to be brought up to date
 
 
 class DB:

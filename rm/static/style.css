@@ -88,3 +88,6 @@ blockquote{margin:0;padding-left:12px;border-left:3px solid var(--rule)}
 #side button.item.news{background:var(--tint);color:var(--ok);font-weight:600;margin-bottom:4px}
 #side button.item.news.bad{background:var(--red-tint);color:var(--red)}
 summary{cursor:pointer} #keys,#local,#updates{scroll-margin-top:14px}
+
+/* crossword terms */
+.term{scroll-margin:14px} .term[aria-current=true]{border-color:var(--green);box-shadow:inset 3px 0 0 var(--green)} .term .split>div:first-child{position:static}

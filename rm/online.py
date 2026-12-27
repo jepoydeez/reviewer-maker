@@ -229,9 +229,9 @@ def _write(path, data):
     os.replace(part, path)
 
 
-def rounds(url, out, ids, fresh=False):
-    """Every ranked round, one in a line. Only the new ones are asked for; all of them again after a decision changed old ones."""
-    path, kept, last = out / "rounds.jsonl", [], 0
+def rounds(url, out, ids, fresh=False, what="rounds"):
+    """Every ranked round, or every puzzle, one in a line. Only the new ones are asked for; all of them again after a decision changed old ones."""
+    path, kept, last = out / f"{what}.jsonl", [], 0
     if path.exists() and not fresh:
         try:
             for l in path.read_text(encoding="utf-8").splitlines():
@@ -243,8 +243,10 @@ def rounds(url, out, ids, fresh=False):
             kept, last = [], 0
     after = last
     while after is not None:
-        d = call("GET", url, f"/progress?what=rounds&after={after}")
-        kept += [r for r in d["rounds"] if r["player"] in ids]
+        d = call("GET", url, f"/progress?what={what}&after={after}")
+        if what not in d:                                        # a server from before version 1.3
+            return 0
+        kept += [r for r in d[what] if r["player"] in ids]
         after = d["next"]
     _write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept).encode())
     return len(kept)
@@ -275,7 +277,7 @@ def save_progress(url, folder, today=None, fresh=False):
     lists = {"players.csv": table(["Username", "Joined", "Last used", "Devices signed in", "Waiting for a new PIN", "Ranked rounds", "Answers", "Right"],
                                   ([p["name"], day(p["created"]), day(p["seen"]), p["devices"], "yes" if p["reset"] else "", *(st.get(p["id"], {}).get(k, 0) for k in ("rounds", "answers", "right"))] for p in ps))}
     if more:
-        lists["points.csv"] = table(["Username", "Subject", "Points", "Answers", "Last played"], ([names[r["player"]], r["subject"], r["points"], r["answers"], day(r["last"])] for r in sorted(more["ratings"], key=lambda r: (r["subject"], -r["points"])) if r["player"] in names))
+        lists["points.csv"] = table(["Username", "Subject", "Points", "Answers", "Last played"], ([names[r["player"]], r["subject"], r["points"], r["answers"], day(r["last"])] for r in sorted([*more["ratings"], *({**x, "subject": "Crossword"} for x in more.get("crossword", []))], key=lambda r: (r["subject"], -r["points"])) if r["player"] in names))
     whole = json.dumps({"saved": time.strftime("%Y-%m-%d %H:%M:%S"), "server": url, "players": [{k: p[k] for k in ("id", "name", "created", "seen")} for p in ps],
                         "decks": [{k: d[k] for k in ("id", "name", "subject", "live", "version", "cards", "created", "updated")} for d in ds], **(more or {})}, indent=1, ensure_ascii=False).encode()
     try:
@@ -284,6 +286,7 @@ def save_progress(url, folder, today=None, fresh=False):
             _write(out / name, data)
         if more:
             rounds(url, out, set(names), fresh)
+            rounds(url, out, set(names), fresh, "puzzles")
         _write(out / "progress.json", whole)
         _write(out / "history" / f"progress-{today or time.strftime('%Y-%m-%d')}.json", whole)
         dated = sorted(p for p in (out / "history").glob("progress-*.json") if re.fullmatch(r"progress-\d{4}-\d\d-\d\d\.json", p.name))
@@ -320,7 +323,7 @@ class Keeper:
         """Counts what players sent, so that the menu can show it."""
         try:
             r = call("GET", self.db.settings()["online"]["url"])
-            self.set(submitted=int(r.get("submitted") or 0), checks=int(r.get("checks") or 0))
+            self.set(submitted=int(r.get("submitted") or 0), checks=int(r.get("checks") or 0) + int(r.get("words") or 0))
         except AIError:
             pass
 

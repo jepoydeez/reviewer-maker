@@ -3,7 +3,7 @@ import json, os, re, secrets, subprocess, sys, threading, time, webbrowser
 from pathlib import Path
 from flask import Flask, abort, jsonify, request, send_from_directory
 from . import __version__
-from . import ai, cards, cloud, doubts, gpu, hardware, launch, maths, online, pace, report, trial, updates
+from . import ai, cards, cloud, doubts, gpu, hardware, launch, maths, online, pace, report, terms, trial, updates
 from .db import DB, now
 from .jobs import Jobs, LIMITS
 from .reader import PDFIUM, SUPPORTED, draw_page, ocr
@@ -663,18 +663,95 @@ def make_app(folder=None):
     @app.get("/api/online")
     def online_state():
         """Everything the Online page shows. Without internet it still opens, and says so."""
-        out = {"secret": bool(cloud.get_key(online.NAME)), "url": db.settings()["online"]["url"], "problem": "", "decks": [], "players": [], "submitted": [], "checks": [], "folders": bool(app.pick_folder)}
+        out = {"secret": bool(cloud.get_key(online.NAME)), "url": db.settings()["online"]["url"], "problem": "", "decks": [], "players": [], "submitted": [], "checks": [], "crossword": None, "asks": [], "folders": bool(app.pick_folder)}
         if out["url"]:
             try:
                 out["decks"], out["players"] = online.on_server(out["url"]), online.players(out["url"])
                 online.sync(db, out["decks"])
                 out["submitted"], out["checks"] = online.inbox(out["url"])
-                keeper.set(submitted=len(out["submitted"]), checks=len(out["checks"]))
+                out["crossword"], out["asks"] = terms_there(out["url"])
+                keeper.set(submitted=len(out["submitted"]), checks=len(out["checks"]) + len(out["asks"]))
             except ai.AIError as e:
                 out["problem"] = str(e)
         here = {d["uid"]: d for d in db.rows("SELECT id,uid,name,pub FROM decks")}
         out["decks"] = [{**d, "here": here[d["id"]]["id"] if d["id"] in here else None, "link": online.link(out["url"], d.get("code") or "")} for d in out["decks"] if d["live"]]
         return jsonify({**out, "backup": {k: v for k, v in db.settings()["online"].items() if k != "url"}})
+
+    # ---------- the crossword's terms ----------
+    def terms_there(url):
+        """(what the server has, answers players want checked). None from a server that doesn't know the crossword yet."""
+        try:
+            r = online.call("GET", url, "/crossword")
+            db.set(terms_pub={**db.settings()["terms_pub"], "hash": r["hash"], "at": r["updated"], "terms": r["terms"], "version": r["version"]} if r["live"] else {})
+            return r, online.call("GET", url, "/crossword/asks")["asks"]
+        except ai.AIError as e:
+            if online.missing(e):
+                return None, []
+            raise
+
+    def term_or_404(id):
+        return db.row("SELECT * FROM terms WHERE id=?", id) or abort(404)
+
+    @app.get("/api/terms")
+    def all_terms():
+        rows = terms.listed(db)
+        body, _ = terms.package(db, rows)
+        pub = db.settings()["terms_pub"]
+        return jsonify(terms=rows, topics=[{"id": k, **v} for k, v in terms.TOPICS.items()], parts=terms.PARTS, wanted=terms.WANTED, least=terms.LEAST, pub={**pub, "changed": bool(pub.get("hash")) and pub["hash"] != body["hash"]})
+
+    @app.post("/api/terms/file")
+    def add_terms():
+        f = request.files.get("file") or abort(400)
+        return jsonify(terms.take(db, f.read(20 * 2**20)))
+
+    @app.post("/api/terms/approve")
+    def approve_terms():
+        """{id: digest of what the page showed}. Text that changed meanwhile isn't approved."""
+        seen = request.json.get("seen")
+        if not isinstance(seen, dict) or not all(re.fullmatch(r"\d{1,9}", k) and isinstance(v, str) for k, v in seen.items()):
+            return bad("Nothing was approved.")
+        return jsonify(terms.approve(db, {int(k): v for k, v in seen.items()}))
+
+    @app.patch("/api/terms/<int:id>")
+    def change_term(id):
+        t, d = term_or_404(id), request.json
+        if (to := d.get("status")) in ("new", "out"):
+            db.update("terms", id, status=to, approved="")
+        elif isinstance(d.get("text"), dict):                    # what you type yourself is approved by saving it, if nothing speaks against it
+            n = terms.clean({**t, **d["text"]})
+            others = [x for x in db.rows("SELECT * FROM terms WHERE status='ok'") if x["id"] != id]
+            if why := terms.wrong({**t, **n}, others):
+                return bad(" ".join(why))
+            db.update("terms", id, **n, edited=1, status="ok", approved=terms.digest(n), doubt=[])
+        else:
+            return bad("That didn't work. Try again.")
+        return jsonify(ok=True)
+
+    @app.post("/api/terms/preview")
+    def preview_terms():
+        """What would be sent. Nothing leaves this computer."""
+        url = server_url()
+        body, left = terms.package(db)
+        return jsonify(send=body, left=left, url=url, pub=db.settings()["terms_pub"], topics=terms.TOPICS, wanted=terms.WANTED, least=terms.LEAST)
+
+    @app.post("/api/terms/publish")
+    def publish_terms():
+        return jsonify(terms.publish(db, server_url(), str(request.json.get("hash") or "")))
+
+    @app.delete("/api/online/crossword")
+    def close_crossword():
+        r = online.call("DELETE", server_url(), "/crossword")
+        db.set(terms_pub={})
+        return jsonify(r)
+
+    @app.post("/api/online/asks")
+    def settle_ask():
+        d = request.json
+        if not re.fullmatch(r"[0-9a-f]{32}", str(d.get("term"))) or not isinstance(d.get("ok"), bool):
+            return bad("That answer isn't valid.")
+        r = terms.settle(db, server_url(), d["term"], str(d.get("key") or ""), str(d.get("text") or "").strip(), d["ok"])
+        keeper.fresh = True                                      # puzzles that were saved before have changed
+        return jsonify(r)
 
     @app.post("/api/online/secret")
     def online_secret():
